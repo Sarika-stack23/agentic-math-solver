@@ -51,9 +51,16 @@ def test_graph_plotter_mcp():
 
 def test_python_executor_mcp_security():
     import shutil
+    import subprocess
     import pytest
     if not shutil.which("docker"):
         pytest.skip("Docker is not installed. Skipping Python Executor MCP test.")
+    
+    # Pre-pull the image so the actual test doesn't hit the 10-second execution timeout
+    try:
+        subprocess.run(["docker", "pull", "python:3.9-slim"], check=False, capture_output=True)
+    except Exception:
+        pass
         
     # Should be blocked
     res = execute_python("import os\nos.system('echo hi')")
