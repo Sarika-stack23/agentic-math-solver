@@ -19,7 +19,7 @@ import numpy as np
 # Ensure project root is on sys.path for imports
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from main import _safe_evaluate_expression
+from backend.src.math.graph_utils import safe_evaluate_expression as _safe_evaluate_expression
 
 
 class TestSafeExpressionEvaluator(unittest.TestCase):

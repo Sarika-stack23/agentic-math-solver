@@ -57,7 +57,7 @@ class TestGeminiService(unittest.TestCase):
         response = service.query("test question")
 
         self.assertIn("Fallback response", response)
-        self.assertIn("gemini-1.5-flash", response)
+        self.assertIn("gemini-flash-latest", response)
 
 
 class TestGeminiVisionService(unittest.TestCase):

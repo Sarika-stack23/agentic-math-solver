@@ -268,8 +268,11 @@ class GeminiVisionService:
                     config=config
                 )
             except Exception as e2:
-                raise Exception(f"All vision models failed. You might be out of API quota. ({e2})")
+                logger.error(f"All vision models failed: {e2}")
+                return {"extracted": "", "solution": f"⚠️ Error: All vision models failed. You might be out of API quota. ({e2})"}
 
+        # Parse response — runs for BOTH primary and fallback model success
+        try:
             text = response.text.strip() if response.text else ""
 
             if "EXTRACTED:" in text and "SOLUTION:" in text:

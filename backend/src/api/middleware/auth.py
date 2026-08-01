@@ -41,8 +41,8 @@ def verify_firebase_token(credentials: Optional[HTTPAuthorizationCredentials] = 
 
     token = credentials.credentials
 
-    # For testing: accept a dummy token
-    if token == "test-token":
+    # For testing: accept a dummy token (never in production)
+    if token == "test-token" and settings.environment != "production":
         return "test-user-uid"
 
     try:

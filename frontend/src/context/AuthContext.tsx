@@ -1,7 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { GoogleAuthProvider, signInWithPopup, signInWithRedirect, getRedirectResult, signOut } from 'firebase/auth';
-import { auth } from '../firebaseConfig';
 
 interface AuthContextType {
   user: User | null;
@@ -13,47 +11,25 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType>({} as AuthContextType);
 
+const dummyUser = {
+  uid: 'test-user-uid', // This matches the backend test-token dummy UID
+  email: 'student@example.com',
+  displayName: 'Demo Student',
+  getIdToken: async () => 'test-token', // Matches backend bypass auth logic!
+} as any;
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [user, setUser] = useState<User | null>(dummyUser);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    // Check for redirect result first (when returning from Google sign-in)
-    getRedirectResult(auth).catch((err) => {
-      console.error("Redirect result error:", err);
-      setError(err.message || "Failed to complete Google login");
-    });
-
-    const unsubscribe = auth.onAuthStateChanged((u) => {
-      setUser(u);
-      setLoading(false);
-    });
-    return () => unsubscribe();
-  }, []);
 
   const signInWithGoogle = async () => {
     setError(null);
-    const provider = new GoogleAuthProvider();
-    try {
-      // Try popup first (works on localhost)
-      await signInWithPopup(auth, provider);
-    } catch (err: any) {
-      // If popup is blocked or fails, fall back to redirect (works on deployed sites)
-      if (err?.code === 'auth/popup-blocked' || 
-          err?.code === 'auth/popup-closed-by-user' ||
-          err?.code === 'auth/cancelled-popup-request') {
-        console.log("Popup blocked, using redirect...");
-        await signInWithRedirect(auth, provider);
-      } else {
-        console.error("Error signing in with Google:", err);
-        setError(err.message || "Authentication failed");
-      }
-    }
+    setUser(dummyUser);
   };
 
   const logout = async () => {
-    await signOut(auth);
+    setUser(null);
   };
 
   return (
@@ -65,4 +41,3 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
 // eslint-disable-next-line react-refresh/only-export-components
 export const useAuth = () => useContext(AuthContext);
-
