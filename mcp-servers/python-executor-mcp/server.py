@@ -15,13 +15,24 @@ def execute_python(code: str) -> str:
     # Write a wrapper to restrict dangerous imports
     wrapper_code = f"""
 import sys
+blocked = {{"os", "sys", "subprocess", "socket", "urllib", "requests", "pathlib", "shutil"}}
+
+class SecurityError(Exception):
+    pass
+
+# Remove already cached modules so they trigger the import audit hook
+for m in list(sys.modules.keys()):
+    if m.split('.')[0] in blocked and m != "sys":
+        del sys.modules[m]
+
 def audit_hook(event, args):
     if event == "import":
         module = args[0]
-        blocked = {{"os", "sys", "subprocess", "socket", "urllib", "requests", "pathlib", "shutil"}}
         base_module = module.split('.')[0]
         if base_module in blocked:
             raise ImportError(f"Import of '{{module}}' is restricted for security reasons.")
+    elif event == "os.system" or event.startswith("subprocess."):
+        raise SecurityError(f"Operation '{{event}}' is not allowed.")
 
 sys.addaudithook(audit_hook)
 
