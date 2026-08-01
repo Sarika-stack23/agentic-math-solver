@@ -42,4 +42,5 @@ plotly>=5.0.0
 
 # Testing (dev)
 pytest>=7.0.0
-pytest-cov>=4.0.0
+pytest-cov>=4.0.0fastmcp>=0.1.0
+mcp>=1.0.0

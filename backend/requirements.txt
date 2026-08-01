@@ -60,3 +60,5 @@ slowapi>=0.1.9
 RestrictedPython>=6.2
 matplotlib>=3.8.0
 PyPDF2>=3.0.1
+fastmcp>=0.1.0
+mcp>=1.0.0
