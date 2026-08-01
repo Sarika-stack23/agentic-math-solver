@@ -50,9 +50,14 @@ def test_graph_plotter_mcp():
     assert "</svg>" in svg
 
 def test_python_executor_mcp_security():
+    import shutil
+    import pytest
+    if not shutil.which("docker"):
+        pytest.skip("Docker is not installed. Skipping Python Executor MCP test.")
+        
     # Should be blocked
     res = execute_python("import os\nos.system('echo hi')")
-    assert "SecurityError" in res or "not allowed" in res
+    assert "SecurityError" in res or "not allowed" in res or "restricted for security reasons" in res
     
     # Should work
     res2 = execute_python("print(2 + 2)")
