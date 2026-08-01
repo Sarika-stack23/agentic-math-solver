@@ -1,4 +1,4 @@
-from mcp.server.fastmcp import FastMCP
+from fastmcp import FastMCP
 import matplotlib.pyplot as plt
 import numpy as np
 import io

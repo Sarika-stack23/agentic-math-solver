@@ -4,19 +4,16 @@ langchain-community>=0.2.0,<0.3.0
 langchain-core>=0.2.0,<0.3.0
 langchain-text-splitters>=0.2.0,<0.3.0
 langchain-groq>=0.1.0
-langchain-huggingface>=0.0.3
+langchain-huggingface>=0.1.0
 
 # Vector DB
 chromadb>=0.4.0
 faiss-cpu>=1.7.4
 
 # Embeddings — pinned for meta-tensor safety on Python 3.11 / CPU
-sentence-transformers==2.7.0
-transformers==4.40.2
-torch==2.2.2
-tokenizers>=0.19.0,<0.20.0
-huggingface-hub>=0.23.0,<0.24.0
-accelerate>=0.29.0
+sentence-transformers>=2.7.0
+transformers>=4.40.2
+torch>=2.2.2
 
 # Data processing
 unstructured>=0.10.0

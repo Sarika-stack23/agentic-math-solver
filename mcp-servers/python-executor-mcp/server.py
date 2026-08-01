@@ -1,67 +1,67 @@
-from mcp.server.fastmcp import FastMCP
-from RestrictedPython import compile_restricted
-from RestrictedPython import safe_builtins
-import sys
-import io
+from fastmcp import FastMCP
+import tempfile
+import subprocess
+import os
 
 mcp = FastMCP("Python Executor Server")
 
 @mcp.tool()
 def execute_python(code: str) -> str:
-    """Execute Python code in a sandboxed environment.
+    """Execute Python code in a sandboxed Docker environment.
     
     Args:
         code: The Python code to execute. Print statements will be captured and returned.
     """
-    # Compile the code in a restricted environment
-    byte_code = compile_restricted(code, '<inline code>', 'exec')
-    
-    # Setup safe globals
-    from RestrictedPython.Guards import safe_builtins, guarded_iter_unpack_sequence
-    
-    class CustomPrintCollector:
-        def __init__(self, _getattr_=None):
-            self.txt = []
-        def __call__(self, *args, **kwargs):
-            print(*args, **kwargs)
-            return self
-        def _call_print(self, *args, **kwargs):
-            print(*args, **kwargs)
-            return ""
-            
-    # RestrictedPython uses _print_() to get a callable, then calls it, and assigns its return value to `printed`.
-    def my_print_factory():
-        def my_print(*args, **kwargs):
-            print(*args, **kwargs)
-            return ""
-        return my_print
+    # Write a wrapper to restrict dangerous imports
+    wrapper_code = f"""
+import sys
+def audit_hook(event, args):
+    if event == "import":
+        module = args[0]
+        blocked = {{"os", "sys", "subprocess", "socket", "urllib", "requests", "pathlib", "shutil"}}
+        base_module = module.split('.')[0]
+        if base_module in blocked:
+            raise ImportError(f"Import of '{{module}}' is restricted for security reasons.")
 
-    safe_globals = {
-        '__builtins__': safe_builtins,
-        '_print_': CustomPrintCollector,
-        '_getattr_': getattr,
-        '_getitem_': lambda obj, key: obj[key],
-        '_getiter_': iter,
-        '_iter_unpack_sequence_': guarded_iter_unpack_sequence,
-        '_write_': lambda obj: obj
-    }
-    
-    # Capture stdout
-    old_stdout = sys.stdout
-    redirected_output = sys.stdout = io.StringIO()
-    
-    try:
-        # Execute
-        exec(byte_code, safe_globals)
-        return redirected_output.getvalue()
-    except SyntaxError as e:
-        return f"SyntaxError: {str(e)}"
-    except Exception as e:
-        if type(e).__name__ == "SecurityError" or "import" in str(e).lower() or "not allowed" in str(e).lower():
-             return f"SecurityError: Execution blocked due to sandbox restrictions ({str(e)})"
-        return f"Execution Error: {str(e)}"
-    finally:
-        sys.stdout = old_stdout
+sys.addaudithook(audit_hook)
+
+# --- USER CODE START ---
+{code}
+"""
+
+    with tempfile.TemporaryDirectory() as temp_dir:
+        script_path = os.path.join(temp_dir, "script.py")
+        with open(script_path, "w") as f:
+            f.write(wrapper_code)
+            
+        try:
+            # Run the docker container with resource limits and no network
+            result = subprocess.run(
+                [
+                    "docker", "run", "--rm",
+                    "--network", "none",
+                    "--memory", "128m",
+                    "--cpus", "0.5",
+                    "-v", f"{temp_dir}:/app",
+                    "-w", "/app",
+                    "python:3.9-slim",
+                    "python", "script.py"
+                ],
+                capture_output=True,
+                text=True,
+                timeout=10
+            )
+            
+            output = result.stdout
+            if result.stderr:
+                output += "\nErrors:\n" + result.stderr
+                
+            return output.strip() if output else "Execution completed with no output."
+            
+        except subprocess.TimeoutExpired:
+            return "Execution Error: Code execution timed out after 10 seconds."
+        except Exception as e:
+            return f"Execution Error: {str(e)}"
 
 if __name__ == "__main__":
     mcp.run(transport='stdio')

@@ -1,4 +1,4 @@
-from mcp.server.fastmcp import FastMCP
+from fastmcp import FastMCP
 import sympy as sp
 from sympy.parsing.sympy_parser import parse_expr
 

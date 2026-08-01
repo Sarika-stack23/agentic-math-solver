@@ -1,7 +1,7 @@
 import os
 import sys
 import base64
-from mcp.server.fastmcp import FastMCP
+from fastmcp import FastMCP
 
 # Ensure the backend module can be imported
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../..')))
