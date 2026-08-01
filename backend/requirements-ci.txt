@@ -61,3 +61,5 @@ google-cloud-logging>=3.10.0
 slowapi>=0.1.9
 RestrictedPython>=6.2
 PyPDF2>=3.0.1
+fastmcp>=0.1.0
+mcp>=1.0.0
