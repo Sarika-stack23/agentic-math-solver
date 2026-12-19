@@ -2,7 +2,7 @@ services:
   - type: web
     name: agentic-math-solver-api
     env: python
-    buildCommand: "pip install -r backend/requirements.txt"
+    buildCommand: "pip install -r backend/requirements-lite.txt"
     startCommand: "uvicorn backend.src.main:app --host 0.0.0.0 --port $PORT"
     healthCheckPath: /health
     envVars:
@@ -17,7 +17,7 @@ services:
       - key: USE_FIREBASE
         value: "true"
       - key: USE_MCP
-        value: "true"
+        value: "false"
       - key: FIREBASE_KEY_JSON
         sync: false
       - key: QDRANT_URL

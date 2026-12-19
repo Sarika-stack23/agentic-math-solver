@@ -9,7 +9,12 @@ from typing import Any, Dict, List, Optional
 
 from qdrant_client import QdrantClient
 from qdrant_client.http import models as rest
-from langchain_qdrant import QdrantVectorStore, RetrievalMode, FastEmbedSparse
+from langchain_qdrant import QdrantVectorStore, RetrievalMode
+
+try:
+    from langchain_qdrant import FastEmbedSparse
+except ImportError:
+    FastEmbedSparse = None
 
 from backend.src.config import settings
 from backend.src.services.embedding_service import get_dense_embeddings
@@ -131,36 +136,45 @@ class QdrantService:
         # 1. Reuse shared QdrantClient so `:memory:` is not isolated per instance
         self.client = _get_shared_client(self.url, self.api_key)
 
-        # 2. Dense and sparse embeddings
+        # 2. Dense embeddings (required) and sparse BM25 embeddings (optional for 512 MB lite tiers)
         self.dense_embeddings = get_dense_embeddings()
-        self.sparse_embeddings = FastEmbedSparse(model_name="Qdrant/bm25")
+        self.sparse_embeddings = None
+        if FastEmbedSparse is not None:
+            try:
+                self.sparse_embeddings = FastEmbedSparse(model_name="Qdrant/bm25")
+            except Exception as e:
+                logger.warning(f"FastEmbedSparse unavailable ({e}); using dense-only Qdrant mode.")
+        self.retrieval_mode = RetrievalMode.HYBRID if self.sparse_embeddings is not None else RetrievalMode.DENSE
 
         # 3. Bind to existing collection if already created
         self.vectorstore: Optional[QdrantVectorStore] = None
         self._ensure_vectorstore()
 
     def _create_collection_if_missing(self) -> None:
-        """Create the hybrid collection directly on the shared `self.client`."""
+        """Create the Qdrant collection directly on the shared `self.client`."""
         with _LOCK:
             if self.client.collection_exists(self.collection_name):
                 return
             sample_vec = self.dense_embeddings.embed_query("dimension probe")
             dense_dim = len(sample_vec)
-            logger.info(
-                f"Creating hybrid Qdrant collection '{self.collection_name}' (dense_dim={dense_dim})."
-            )
-            self.client.create_collection(
-                collection_name=self.collection_name,
-                vectors_config=rest.VectorParams(
+            create_kwargs: Dict[str, Any] = {
+                "collection_name": self.collection_name,
+                "vectors_config": rest.VectorParams(
                     size=dense_dim,
                     distance=rest.Distance.COSINE,
                 ),
-                sparse_vectors_config={
+            }
+            if self.sparse_embeddings is not None:
+                create_kwargs["sparse_vectors_config"] = {
                     _SPARSE_VECTOR_NAME: rest.SparseVectorParams(
                         index=rest.SparseIndexParams(on_disk=False)
                     )
-                },
+                }
+            logger.info(
+                f"Creating {self.retrieval_mode.value} Qdrant collection "
+                f"'{self.collection_name}' (dense_dim={dense_dim})."
             )
+            self.client.create_collection(**create_kwargs)
 
     def _ensure_vectorstore(self) -> Optional[QdrantVectorStore]:
         """Attach `self.vectorstore` to `self.client` if the collection exists."""
@@ -168,14 +182,16 @@ class QdrantService:
             return self.vectorstore
         try:
             if self.client.collection_exists(self.collection_name):
-                self.vectorstore = QdrantVectorStore(
-                    client=self.client,
-                    collection_name=self.collection_name,
-                    embedding=self.dense_embeddings,
-                    sparse_embedding=self.sparse_embeddings,
-                    sparse_vector_name=_SPARSE_VECTOR_NAME,
-                    retrieval_mode=RetrievalMode.HYBRID,
-                )
+                vs_kwargs: Dict[str, Any] = {
+                    "client": self.client,
+                    "collection_name": self.collection_name,
+                    "embedding": self.dense_embeddings,
+                    "retrieval_mode": self.retrieval_mode,
+                }
+                if self.sparse_embeddings is not None:
+                    vs_kwargs["sparse_embedding"] = self.sparse_embeddings
+                    vs_kwargs["sparse_vector_name"] = _SPARSE_VECTOR_NAME
+                self.vectorstore = QdrantVectorStore(**vs_kwargs)
         except Exception as e:
             logger.warning(f"Could not attach QdrantVectorStore for '{self.collection_name}': {e}")
             self.vectorstore = None

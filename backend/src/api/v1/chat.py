@@ -130,7 +130,11 @@ async def chat_stream(
 
     try:
         def _prepare():
-            store = build_pipeline()
+            try:
+                store = build_pipeline()
+            except Exception as rag_err:
+                logger.warning(f"RAG pipeline unavailable ({rag_err}); continuing without KB context.")
+                store = None
             engine = MathAIEngine(vector_store=store, session_id=payload.session_id)
             engine.memory.uid = uid
             hint = engine._symbolic_hint(payload.query)
