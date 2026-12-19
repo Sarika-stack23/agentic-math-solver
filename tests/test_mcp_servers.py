@@ -88,6 +88,10 @@ def test_python_executor_mcp_security():
     if not shutil.which("docker"):
         pytest.skip("Docker is not installed. Skipping container execution check.")
 
+    daemon_check = subprocess.run(["docker", "info"], check=False, capture_output=True)
+    if daemon_check.returncode != 0:
+        pytest.skip("Docker daemon is not running/accessible. Skipping container execution check.")
+
     try:
         subprocess.run(["docker", "pull", "python:3.11-slim"], check=False, capture_output=True)
     except Exception:
