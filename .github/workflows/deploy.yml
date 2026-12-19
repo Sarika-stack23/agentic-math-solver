@@ -62,11 +62,14 @@ jobs:
           ENVIRONMENT=production
           USE_GEMINI=true
           USE_FIREBASE=true
+          CORS_ORIGINS=https://${{ secrets.GCP_PROJECT_ID }}.web.app,https://${{ secrets.GCP_PROJECT_ID }}.firebaseapp.com,https://advanced-math-ai.vercel.app
         secrets: |
           GEMINI_API_KEY=GEMINI_API_KEY:latest
+          GROQ_API_KEY=GROQ_API_KEY:latest
           FIREBASE_SERVICE_ACCOUNT=FIREBASE_SERVICE_ACCOUNT:latest
 
   deploy-frontend:
+    needs: deploy-backend
     runs-on: ubuntu-latest
     steps:
     - name: Checkout code
@@ -79,8 +82,17 @@ jobs:
 
     - name: Install and Build Frontend
       working-directory: ./frontend
+      env:
+        VITE_API_URL: ${{ secrets.VITE_API_URL }}
+        VITE_FIREBASE_API_KEY: ${{ secrets.VITE_FIREBASE_API_KEY }}
+        VITE_FIREBASE_AUTH_DOMAIN: ${{ secrets.VITE_FIREBASE_AUTH_DOMAIN }}
+        VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
+        VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
+        VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+        VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+        VITE_FIREBASE_MEASUREMENT_ID: ${{ secrets.VITE_FIREBASE_MEASUREMENT_ID }}
       run: |
-        npm install --legacy-peer-deps
+        npm ci --legacy-peer-deps
         npm run build
 
     - name: Deploy to Firebase Hosting

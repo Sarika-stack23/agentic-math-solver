@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { Flame, Trophy, CheckCircle, BookOpen, Star } from 'lucide-react';
+import { Flame, Trophy, CheckCircle, BookOpen, Star, RefreshCw } from 'lucide-react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
+import { getApiUrl } from '../../lib/api';
+
 interface UserStats {
   streak: number;
   total_solved: number;
@@ -10,43 +12,60 @@ interface UserStats {
   activity_map: Record<string, number>;
 }
 
+const EMPTY_STATS: UserStats = {
+  streak: 0,
+  total_solved: 0,
+  accuracy: 0,
+  weak_topics: [],
+  activity_map: {},
+};
+
 export const ProgressDashboard: React.FC = () => {
   const { user } = useAuth();
   const [stats, setStats] = useState<UserStats | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const fetchProgress = async () => {
-      if (!user) {
-        setStats({ streak: 0, total_solved: 0, accuracy: 0, weak_topics: [], activity_map: {} });
+  const fetchProgress = useCallback(async () => {
+    setError(null);
+    if (!user) {
+      setStats(EMPTY_STATS);
+      return;
+    }
+    try {
+      const token = await user.getIdToken();
+      const response = await fetch(getApiUrl('/api/v1/progress'), {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!response.ok) {
+        let msg = `Failed to load progress (HTTP ${response.status})`;
+        try {
+          const body = await response.json();
+          if (body?.detail) msg = String(body.detail);
+        } catch {
+          // ignore
+        }
+        setError(msg);
+        setStats(EMPTY_STATS);
         return;
       }
-      try {
-        const token = await user.getIdToken();
-        const response = await fetch(import.meta.env.VITE_API_URL + '/api/v1/progress', {
-          headers: {
-            'Authorization': `Bearer ${token}`
-          }
-        });
-        if (response.ok) {
-          const data = await response.json();
-          setStats({
-            streak: data.streak || 0,
-            total_solved: data.total_solved || 0,
-            accuracy: data.accuracy ?? 100,
-            weak_topics: data.weak_topics || [],
-            activity_map: data.activity_map || {}
-          });
-        } else {
-          // API returned error (401, 500, etc.) — show empty stats instead of loading forever
-          setStats({ streak: 0, total_solved: 0, accuracy: 0, weak_topics: [], activity_map: {} });
-        }
-      } catch (err) {
-        console.error("Failed to fetch progress", err);
-        setStats({ streak: 0, total_solved: 0, accuracy: 0, weak_topics: [], activity_map: {} });
-      }
-    };
-    fetchProgress();
+      const data = await response.json();
+      setStats({
+        streak: data.streak || 0,
+        total_solved: data.total_solved || 0,
+        accuracy: data.accuracy ?? 0,
+        weak_topics: data.weak_topics || [],
+        activity_map: data.activity_map || {},
+      });
+    } catch (err: unknown) {
+      console.error('Failed to fetch progress', err);
+      setError(err instanceof Error ? err.message : 'Unable to reach backend API.');
+      setStats(EMPTY_STATS);
+    }
   }, [user]);
+
+  useEffect(() => {
+    void fetchProgress();
+  }, [fetchProgress]);
 
   if (!stats) return <div style={{ padding: '2rem', textAlign: 'center' }}>Loading dashboard...</div>;
 
@@ -57,14 +76,25 @@ export const ProgressDashboard: React.FC = () => {
     const shortDate = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
     return {
       date: shortDate,
-      solved: stats.activity_map[dateStr] || 0
+      solved: stats.activity_map[dateStr] || 0,
     };
   });
 
   return (
     <div className="main-content" style={{ padding: '2rem', maxWidth: '1200px', margin: '0 auto', width: '100%' }}>
-      <h2 style={{ marginBottom: '2rem' }}>Learning Progress</h2>
-      
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
+        <h2 style={{ margin: 0 }}>Learning Progress</h2>
+        <button type="button" className="btn btn-outline" onClick={() => void fetchProgress()} style={{ fontSize: '0.85rem', padding: '0.45rem 0.75rem' }}>
+          <RefreshCw size={16} /> Refresh
+        </button>
+      </div>
+
+      {error && (
+        <div className="glass" style={{ padding: '1rem', marginBottom: '1.5rem', border: '1px solid hsl(var(--danger))', color: 'hsl(var(--danger))' }}>
+          ⚠️ {error}
+        </div>
+      )}
+
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1.5rem', marginBottom: '2rem' }}>
         <div className="glass" style={{ padding: '1.5rem', display: 'flex', alignItems: 'center', gap: '1rem' }}>
           <div style={{ backgroundColor: 'hsla(38, 92%, 50%, 0.1)', padding: '1rem', borderRadius: '50%', color: 'hsl(var(--warning))' }}>
@@ -75,7 +105,7 @@ export const ProgressDashboard: React.FC = () => {
             <div style={{ fontSize: '1.8rem', fontWeight: 'bold' }}>{stats.streak} Days</div>
           </div>
         </div>
-        
+
         <div className="glass" style={{ padding: '1.5rem', display: 'flex', alignItems: 'center', gap: '1rem' }}>
           <div style={{ backgroundColor: 'hsla(217, 91%, 60%, 0.1)', padding: '1rem', borderRadius: '50%', color: 'hsl(var(--accent-primary))' }}>
             <Trophy size={32} />
@@ -107,7 +137,7 @@ export const ProgressDashboard: React.FC = () => {
         </div>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '1.5rem' }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '1.5rem' }}>
         <div className="glass" style={{ padding: '1.5rem' }}>
           <h3 style={{ marginBottom: '1rem' }}>Activity Heatmap</h3>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, 1fr)', gap: '0.5rem' }}>
@@ -117,12 +147,16 @@ export const ProgressDashboard: React.FC = () => {
               const dateStr = d.toISOString().split('T')[0];
               const count = stats.activity_map[dateStr] || 0;
               return (
-                <div key={i} title={`${dateStr}: ${count} solved`} style={{ 
-                  aspectRatio: '1', 
-                  backgroundColor: count > 0 ? 'hsl(var(--success))' : 'hsl(var(--bg-secondary))',
-                  borderRadius: '4px',
-                  opacity: count > 0 ? Math.min(1, 0.4 + (count * 0.15)) : 0.5
-                }}></div>
+                <div
+                  key={i}
+                  title={`${dateStr}: ${count} solved`}
+                  style={{
+                    aspectRatio: '1',
+                    backgroundColor: count > 0 ? 'hsl(var(--success))' : 'hsl(var(--bg-secondary))',
+                    borderRadius: '4px',
+                    opacity: count > 0 ? Math.min(1, 0.4 + (count * 0.15)) : 0.5,
+                  }}
+                ></div>
               );
             })}
           </div>
@@ -137,7 +171,7 @@ export const ProgressDashboard: React.FC = () => {
                 <span style={{ fontWeight: 500 }}>{topic}</span>
               </li>
             )) : (
-              <p style={{ color: 'var(--text-secondary)' }}>You don't have any weak topics yet! Keep solving problems.</p>
+              <p style={{ color: 'hsl(var(--text-secondary))' }}>You don&apos;t have any weak topics yet! Keep solving problems.</p>
             )}
           </ul>
         </div>
@@ -151,7 +185,7 @@ export const ProgressDashboard: React.FC = () => {
               <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.1)" />
               <XAxis dataKey="date" stroke="rgba(255,255,255,0.5)" />
               <YAxis stroke="rgba(255,255,255,0.5)" allowDecimals={false} />
-              <Tooltip 
+              <Tooltip
                 contentStyle={{ backgroundColor: 'hsl(var(--bg-primary))', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px' }}
                 itemStyle={{ color: 'hsl(var(--accent-primary))' }}
               />

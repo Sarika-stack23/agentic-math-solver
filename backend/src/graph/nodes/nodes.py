@@ -34,9 +34,12 @@ def classify_node(state: MathAgentState) -> dict:
     }
 
 def retrieve_rag_node(state: MathAgentState) -> dict:
-    """Fetch RAG context from the vector store."""
+    """Fetch RAG context from the vector store scoped to the user."""
     solver = _get_agent(SolverAgent, "solver")
-    context = solver.retrieve_context(state["user_query"])
+    try:
+        context = solver.retrieve_context(state["user_query"], uid=state.get("uid"))
+    except TypeError:
+        context = solver.retrieve_context(state["user_query"])
     return {"rag_context": context}
 
 def retrieve_memory_node(state: MathAgentState) -> dict:
@@ -57,7 +60,15 @@ def solve_node(state: MathAgentState) -> dict:
     if state.get("retries", 0) > 0 and state.get("verification_feedback"):
         query = f"{query}\nNote: Your previous attempt failed validation: {state['verification_feedback']}. Fix it."
         
-    solution = solver.solve(query, state.get("rag_context", ""), state.get("history", ""))
+    try:
+        solution = solver.solve(
+            query,
+            state.get("rag_context", ""),
+            state.get("history", ""),
+            weak_topics=state.get("weak_topics", []),
+        )
+    except TypeError:
+        solution = solver.solve(query, state.get("rag_context", ""), state.get("history", ""))
     return {"raw_solution": solution}
 
 def verify_node(state: MathAgentState) -> dict:

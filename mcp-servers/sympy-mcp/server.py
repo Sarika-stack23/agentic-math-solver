@@ -1,6 +1,13 @@
+import os
+import sys
 from fastmcp import FastMCP
 import sympy as sp
-from sympy.parsing.sympy_parser import parse_expr
+
+_REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from backend.src.math.safe_parser import safe_parse_math, safe_parse_equation, validate_variable
 
 # Initialize FastMCP server
 mcp = FastMCP("SymPy Math Server")
@@ -14,8 +21,11 @@ def differentiate(expression: str, variable: str = 'x') -> dict:
         variable: The variable to differentiate with respect to (default 'x')
     """
     try:
-        var = sp.Symbol(variable)
-        expr = parse_expr(expression)
+        var_name = validate_variable(variable)
+        var = sp.Symbol(var_name)
+        expr = safe_parse_math(expression, allowed_variables={var_name, "y", "z", "t", "a", "b", "c", "k", "m", "n"})
+        if expr.has(sp.zoo, sp.nan):
+            return {"error": "Expression is undefined."}
         result = sp.diff(expr, var)
         return {
             "result": str(result),
@@ -33,8 +43,11 @@ def integrate(expression: str, variable: str = 'x') -> dict:
         variable: The integration variable (default 'x')
     """
     try:
-        var = sp.Symbol(variable)
-        expr = parse_expr(expression)
+        var_name = validate_variable(variable)
+        var = sp.Symbol(var_name)
+        expr = safe_parse_math(expression, allowed_variables={var_name, "y", "z", "t", "a", "b", "c", "k", "m", "n"})
+        if expr.has(sp.zoo, sp.nan):
+            return {"error": "Expression is undefined."}
         result = sp.integrate(expr, var)
         return {
             "result": str(result),
@@ -51,7 +64,9 @@ def simplify(expression: str) -> dict:
         expression: The mathematical expression
     """
     try:
-        expr = parse_expr(expression)
+        expr = safe_parse_math(expression)
+        if expr.has(sp.zoo, sp.nan):
+            return {"error": "Expression is undefined."}
         result = sp.simplify(expr)
         return {
             "result": str(result),
@@ -62,16 +77,18 @@ def simplify(expression: str) -> dict:
 
 @mcp.tool()
 def solve(equation: str, variable: str = 'x') -> dict:
-    """Solve an algebraic equation. Note: write the expression such that it equals 0. 
-    E.g. for x^2 = 4, write x**2 - 4.
+    """Solve an algebraic equation (supports both 'x**2 - 4' and 'x**2 = 4').
     
     Args:
-        equation: The equation expression equal to 0
+        equation: The equation expression equal to 0, or an equation with '='
         variable: The variable to solve for (default 'x')
     """
     try:
-        var = sp.Symbol(variable)
-        expr = parse_expr(equation)
+        var_name = validate_variable(variable)
+        var = sp.Symbol(var_name)
+        expr = safe_parse_equation(equation, allowed_variables={var_name, "y", "z", "t", "a", "b", "c", "k", "m", "n"})
+        if expr.has(sp.zoo, sp.nan):
+            return {"error": "Expression is undefined."}
         result = sp.solve(expr, var)
         return {
             "result": str(result),

@@ -27,6 +27,18 @@ logger = logging.getLogger("math_assistant.llm")
 _LLM_CACHE = {}
 
 
+def _map_message_role(msg) -> str:
+    """Map LangChain message types to OpenAI/Groq API roles."""
+    msg_type = getattr(msg, "type", "user")
+    if msg_type in ("human", "user"):
+        return "user"
+    if msg_type in ("ai", "assistant"):
+        return "assistant"
+    if msg_type == "system":
+        return "system"
+    return "user"
+
+
 class GroqLLMWrapper:
     """Wrapper around native Groq client to mimic Langchain's invoke() and astream() methods."""
     def __init__(self, api_key: str, model_name: str):
@@ -35,11 +47,8 @@ class GroqLLMWrapper:
         self.async_client = AsyncGroq(api_key=api_key)
         self.model_name = model_name
         
-    def invoke(self, messages):
-        from langchain_core.messages import AIMessage
+    def _to_groq_messages(self, messages) -> list:
         groq_msgs = []
-        
-        # If it's just a single string prompt
         if isinstance(messages, str):
             groq_msgs.append({"role": "user", "content": messages})
         elif isinstance(messages, list):
@@ -47,39 +56,27 @@ class GroqLLMWrapper:
                 if isinstance(m, str):
                     groq_msgs.append({"role": "user", "content": m})
                 elif isinstance(m, dict):
-                    # In case it's a raw dict
                     groq_msgs.append(m)
                 else:
-                    role = "user" if getattr(m, "type", "user") == "human" else getattr(m, "type", "user")
+                    role = _map_message_role(m)
                     content = m.content if isinstance(m.content, str) else str(m.content)
                     groq_msgs.append({"role": role, "content": content})
-                    
+        return groq_msgs
+
+    def invoke(self, messages):
+        from langchain_core.messages import AIMessage
+        groq_msgs = self._to_groq_messages(messages)
         chat_completion = self.client.chat.completions.create(
             messages=groq_msgs,
             model=self.model_name,
             temperature=0.1,
             max_tokens=2048,
         )
-        
         return AIMessage(content=chat_completion.choices[0].message.content)
 
     async def astream(self, messages):
         from langchain_core.messages import AIMessageChunk
-        groq_msgs = []
-        
-        if isinstance(messages, str):
-            groq_msgs.append({"role": "user", "content": messages})
-        elif isinstance(messages, list):
-            for m in messages:
-                if isinstance(m, str):
-                    groq_msgs.append({"role": "user", "content": m})
-                elif isinstance(m, dict):
-                    groq_msgs.append(m)
-                else:
-                    role = "user" if getattr(m, "type", "user") == "human" else getattr(m, "type", "user")
-                    content = m.content if isinstance(m.content, str) else str(m.content)
-                    groq_msgs.append({"role": role, "content": content})
-                    
+        groq_msgs = self._to_groq_messages(messages)
         stream = await self.async_client.chat.completions.create(
             messages=groq_msgs,
             model=self.model_name,
@@ -87,7 +84,6 @@ class GroqLLMWrapper:
             max_tokens=2048,
             stream=True
         )
-        
         async for chunk in stream:
             content = chunk.choices[0].delta.content
             if content is not None:
@@ -103,6 +99,50 @@ def _get_llm(model=None):
         logger.info(f"Initializing Native Groq LLM: {key}")
         _LLM_CACHE[key] = GroqLLMWrapper(api_key=api_key, model_name=key)
     return _LLM_CACHE[key]
+
+
+def get_agent_llm(prefer_gemini: bool = True, custom_gemini_key: Optional[str] = None):
+    """Return a LangChain-compatible chat LLM supporting `bind_tools()` when available.
+
+    Prefers Gemini when `USE_GEMINI=true` and a key is available; falls back to Groq.
+    Never crashes solely because one provider's key is missing if the other is set.
+    """
+    gemini_key = custom_gemini_key or settings.gemini_api_key
+    if prefer_gemini and (settings.use_gemini or custom_gemini_key) and gemini_key:
+        try:
+            from langchain_google_genai import ChatGoogleGenerativeAI
+            return ChatGoogleGenerativeAI(
+                model=settings.gemini_primary_model,
+                google_api_key=gemini_key,
+                temperature=settings.gemini_temperature,
+                max_output_tokens=settings.gemini_max_tokens,
+            )
+        except Exception as e:
+            logger.warning(f"Failed to init ChatGoogleGenerativeAI ({e}); falling back to Groq.")
+
+    if settings.groq_api_key:
+        try:
+            from langchain_groq import ChatGroq
+            return ChatGroq(
+                model=settings.groq_model_fallbacks[0],
+                api_key=settings.groq_api_key,
+                temperature=0.1,
+                max_tokens=2048,
+            )
+        except Exception as e:
+            logger.warning(f"ChatGroq unavailable ({e}); using GroqLLMWrapper.")
+            return _get_llm()
+
+    if gemini_key:
+        from langchain_google_genai import ChatGoogleGenerativeAI
+        return ChatGoogleGenerativeAI(
+            model=settings.gemini_primary_model,
+            google_api_key=gemini_key,
+            temperature=settings.gemini_temperature,
+            max_output_tokens=settings.gemini_max_tokens,
+        )
+
+    raise ValueError("Neither GEMINI_API_KEY nor GROQ_API_KEY is configured.")
 
 
 class MathAIEngine:
@@ -124,11 +164,15 @@ class MathAIEngine:
         """Initialize the fallback Groq LLM model."""
         return _get_llm(settings.groq_model_fallbacks[0])
 
-    def _retrieve_context(self, query: str) -> Tuple[list, str]:
-        """Retrieve relevant documents from the vector store."""
+    def _retrieve_context(self, query: str, uid: Optional[str] = None) -> Tuple[list, str]:
+        """Retrieve relevant documents from the vector store, scoped to `uid`."""
         if not self.vector_store or not self.vector_store.is_ready():
             return [], "No knowledge base available. Using general mathematical knowledge."
-        docs = self.vector_store.similarity_search(query, k=3)
+        try:
+            docs = self.vector_store.similarity_search(query, k=3, uid=uid)
+        except TypeError:
+            # Backward compatibility for legacy vector stores without `uid` parameter
+            docs = self.vector_store.similarity_search(query, k=3)
         if not docs:
             return [], "No specific context found."
         parts = [f"[Reference {i+1} - {d.metadata.get('topic','math')}]\n{d.page_content}"
@@ -160,7 +204,7 @@ class MathAIEngine:
               Gemini (primary) or Groq (fallback) → store response.
         """
         hint        = self._symbolic_hint(user_input)
-        source_docs, context = self._retrieve_context(user_input)
+        source_docs, context = self._retrieve_context(user_input, uid=getattr(self.memory, "uid", None))
         chat_history = self.memory.get_langchain_messages(limit=4)
 
         # Store human message BEFORE LLM call so history order is correct
@@ -244,7 +288,7 @@ class MathAIEngine:
                 if "per day" in full_err or "tokens per day" in full_err or "TPD" in full_err:
                     answer = (f"⚠️ **Daily token limit reached** (Groq free tier: 100,000 tokens/day).{retry_info}\n\n"
                               f"To keep using the app now, change your `.env`:\n```\nLLM_MODEL=llama3-8b-8192\n```\n"
-                              f"Then restart Streamlit. The 8B model has a separate 500k/day quota.")
+                              f"Then restart the backend server. The 8B model has a separate quota.")
                 else:
                     answer = f"⚠️ **Rate limit hit** (too many requests per minute).{retry_info} Wait 20–30 seconds and try again."
             elif "context_length" in err or ("context" in err and "length" in err):

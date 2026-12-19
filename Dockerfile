@@ -1,30 +1,30 @@
-# Build stage
-FROM python:3.11-slim as builder
+# Build context: repository root (.)
+# Mirrors backend/Dockerfile so root `docker build .` works identically.
+
+FROM python:3.11-slim AS builder
 
 WORKDIR /app
-COPY requirements.txt .
-RUN pip install --user --no-cache-dir -r requirements.txt
+COPY backend/requirements.txt ./requirements.txt
+RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
 
-# Run stage
 FROM python:3.11-slim
 
 WORKDIR /app
 
-# Copy dependencies from builder
-COPY --from=builder /root/.local /root/.local
-ENV PATH=/root/.local/bin:$PATH
+COPY --from=builder /install /usr/local
 
-# Copy application code
-COPY src /app/backend/src
+COPY backend/__init__.py /app/backend/__init__.py
+COPY backend/src /app/backend/src
+COPY backend/knowledge-base /app/backend/knowledge-base
+COPY mcp-servers /app/mcp-servers
 
-# Set environment variables
 ENV PYTHONPATH=/app
 ENV ENVIRONMENT=production
-
-# Cloud Run injects PORT, but default to 8080
 ENV PORT=8080
 
-EXPOSE $PORT
+EXPOSE ${PORT}
 
-# Start FastAPI application
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+  CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://localhost:{os.environ.get(\"PORT\", \"8080\")}/health')"
+
 CMD ["sh", "-c", "uvicorn backend.src.main:app --host 0.0.0.0 --port ${PORT}"]

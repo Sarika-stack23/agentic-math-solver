@@ -1,6 +1,5 @@
-# CI-specific requirements — lightweight version for GitHub Actions
-# Skips torch, sentence-transformers, and other heavy ML packages
-# that are not needed for unit tests (tests mock LLM/embedding calls)
+# CI-specific requirements — used by GitHub Actions backend tests
+# NOTE: sentence-transformers pulls torch transitively; kept aligned with backend/requirements.txt
 
 # Core LangChain
 langchain>=0.2.0,<0.3.0
@@ -10,7 +9,9 @@ langchain-text-splitters>=0.2.0,<0.3.0
 langchain-groq>=0.1.0
 langchain-huggingface>=0.0.3
 langchain-google-genai>=1.0.6
+google-genai>=1.0.0
 google-generativeai>=0.5.4
+groq>=0.11.0
 google-adk==0.1.0
 langgraph>=0.0.26
 langsmith>=0.1.0

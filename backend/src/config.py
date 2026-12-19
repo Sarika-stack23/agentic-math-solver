@@ -11,9 +11,10 @@ from pathlib import Path
 from typing import List
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-# Ensure .env is loaded for local development
+# Ensure root .env is loaded for local development without overriding real env vars
 from dotenv import load_dotenv
-load_dotenv(dotenv_path=Path(__file__).resolve().parent.parent / ".env", override=True)
+_ROOT_ENV = Path(__file__).resolve().parent.parent.parent / ".env"
+load_dotenv(dotenv_path=_ROOT_ENV, override=False)
 
 
 class Settings(BaseSettings):
@@ -62,8 +63,9 @@ class Settings(BaseSettings):
     # ── ADK Multi-Agent ────────────────────────────────────────────────
     use_adk: bool = True
 
-    # ── LangGraph ──────────────────────────────────────────────────────
+    # ── LangGraph / MCP ────────────────────────────────────────────────
     use_langgraph: bool = True
+    use_mcp: bool = True
     langchain_api_key: str = ""
 
     # ── Vector DB ──────────────────────────────────────────────────────
@@ -71,12 +73,12 @@ class Settings(BaseSettings):
     qdrant_url: str = ":memory:"
     qdrant_api_key: str = ""
 
-
-    # ── Server ─────────────────────────────────────────────────────────
+    # ── Server / CORS ──────────────────────────────────────────────────
     host: str = "0.0.0.0"
     port: int = 8080
     environment: str = "development"
     log_level: str = "INFO"
+    cors_origins: str = ""  # Comma-separated additional allowed origins
 
 
 # Singleton settings instance

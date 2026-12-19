@@ -1,14 +1,12 @@
-"""Tests for MathDataLoader — extracted from main.py L2589-L2594.
+"""Tests for KnowledgeIndexer markdown loading (mocked Qdrant for offline runs)."""
 
-Validates that the built-in NCERT knowledge base loads correctly
-with non-empty content and proper metadata tagging.
-"""
-
-import unittest
+import os
 import sys
+import tempfile
+import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-# Ensure project root is on sys.path for imports
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from backend.src.math.knowledge_indexer import KnowledgeIndexer
@@ -17,16 +15,15 @@ from backend.src.math.knowledge_indexer import KnowledgeIndexer
 class TestDataSources(unittest.TestCase):
     """Verify NCERT knowledge base loading produces valid Document objects."""
 
-    def test_builtin_knowledge(self):
-        """Test loading builtin knowledge from markdown files."""
-        import tempfile
-        import os
+    @patch("backend.src.math.knowledge_indexer.QdrantService")
+    def test_builtin_knowledge(self, mock_qdrant_cls):
         with tempfile.TemporaryDirectory() as temp_dir:
-            # Create a dummy markdown file
             md_path = os.path.join(temp_dir, "test.md")
-            with open(md_path, "w") as f:
-                f.write("---\ntopic: Algebra\n---\n\n" + "This is a very long string that acts as the page content and it needs to be strictly greater than fifty characters long to pass the length assertion inside the test!" * 2)
-            
+            with open(md_path, "w", encoding="utf-8") as f:
+                f.write(
+                    "---\ntopic: Algebra\n---\n\n"
+                    + "This is a test markdown body longer than fifty characters! " * 2
+                )
             indexer = KnowledgeIndexer(kb_dir=temp_dir)
             docs = indexer.load_markdown_files()
             self.assertGreater(len(docs), 0)

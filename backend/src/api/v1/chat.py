@@ -1,29 +1,44 @@
 """
-Chat API — /api/v1/chat endpoint for math question answering.
-
-Provides a non-streaming POST endpoint that processes math queries
-through the MathAIEngine (RAG + symbolic math + LLM with fallback).
+Chat API — /api/v1/chat, /api/v1/chat/stream, /api/v1/vision/extract, /api/v1/history.
 """
 
+import asyncio
+import json
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Depends, Request, Header
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from backend.src.agents.orchestrator import ADKOrchestrator
+from backend.src.api.limiter import limiter
+from backend.src.api.middleware.auth import verify_firebase_token
+from backend.src.config import SYSTEM_TEMPLATE, settings
+from backend.src.graph.math_graph import math_graph
+from backend.src.services.gemini_service import GeminiService, GeminiVisionService, GroqVisionService
 from backend.src.services.llm_service import MathAIEngine
 from backend.src.services.vector_service import build_pipeline
-from backend.src.services.gemini_service import GeminiVisionService
-from backend.src.config import settings
-from backend.src.api.middleware.auth import verify_firebase_token
-from backend.src.api.limiter import limiter
-from backend.src.agents.orchestrator import ADKOrchestrator
-from backend.src.graph.math_graph import math_graph
 
 logger = logging.getLogger("math_assistant.api.chat")
 
 router = APIRouter(prefix="/api/v1", tags=["chat"])
+
+MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB
+_ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
+
+
+def _matches_image_magic(data: bytes, mime_type: str) -> bool:
+    """Verify file magic bytes match the declared image MIME type."""
+    if mime_type == "image/jpeg":
+        return data.startswith(b"\xff\xd8\xff")
+    if mime_type == "image/png":
+        return data.startswith(b"\x89PNG\r\n\x1a\n")
+    if mime_type == "image/gif":
+        return data.startswith((b"GIF87a", b"GIF89a"))
+    if mime_type == "image/webp":
+        return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    return False
 
 
 # ── Request / Response Models ──────────────────────────────────────────
@@ -31,7 +46,7 @@ router = APIRouter(prefix="/api/v1", tags=["chat"])
 class ChatRequest(BaseModel):
     """Request body for the chat endpoint."""
     query: str = Field(..., min_length=1, max_length=2000, description="Math question to solve")
-    session_id: str = Field(default="default", description="Session ID for chat history")
+    session_id: str = Field(default="default", max_length=128, description="Session ID for chat history")
     class_level: Optional[str] = Field(default=None, description="Student class level (e.g., '10', 'JEE')")
 
 
@@ -61,151 +76,172 @@ class VisionResponse(BaseModel):
 @router.post("/chat", response_model=ChatResponse)
 @limiter.limit("20/minute")
 async def chat(request: Request, payload: ChatRequest, uid: str = Depends(verify_firebase_token)):
-    """Process a math question and return a step-by-step solution.
-
-    The query flows through:
-    1. Symbolic math verification (SymPy)
-    2. Vector store retrieval (ChromaDB/FAISS)
-    3. Chat history injection
-    4. LLM call with automatic model fallback
-    """
+    """Process a math question through LangGraph/ADK/MathAIEngine without blocking the event loop."""
     try:
         if getattr(settings, "use_langgraph", False):
-            # Phase 5: LangGraph Path
             initial_state = {
                 "user_query": payload.query,
                 "uid": uid,
                 "session_id": payload.session_id,
-                "retries": 0
+                "retries": 0,
             }
-            final_state = math_graph.invoke(initial_state)
+            final_state = await asyncio.to_thread(math_graph.invoke, initial_state)
             return ChatResponse(
                 answer=final_state.get("final_answer", "Error generating response."),
                 session_id=payload.session_id,
-                is_adk=True
             )
         elif settings.use_adk:
-            # Phase 4: ADK Orchestrator Path
-            orchestrator = ADKOrchestrator(uid=uid, session_id=payload.session_id)
-            result = orchestrator.query(payload.query)
-            return ChatResponse(**result)
+            def _run_adk():
+                orchestrator = ADKOrchestrator(uid=uid, session_id=payload.session_id)
+                return orchestrator.query(payload.query)
+
+            result = await asyncio.to_thread(_run_adk)
+            return ChatResponse(
+                answer=result.get("answer", ""),
+                sources=result.get("sources", []),
+                symbolic_hint=result.get("symbolic_hint"),
+                session_id=payload.session_id,
+                context_docs=result.get("context_docs", 0),
+            )
         else:
-            # Legacy Phase 2/3 path
-            store = build_pipeline()
-            engine = MathAIEngine(vector_store=store, session_id=payload.session_id)
-            engine.memory.uid = uid
-            result = engine.query(payload.query)
+            def _run_legacy():
+                store = build_pipeline()
+                engine = MathAIEngine(vector_store=store, session_id=payload.session_id)
+                engine.memory.uid = uid
+                return engine.query(payload.query)
+
+            result = await asyncio.to_thread(_run_legacy)
             return ChatResponse(**result)
     except Exception as e:
         logger.error(f"Chat endpoint error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to process chat request.")
 
 
 @router.post("/chat/stream")
 @limiter.limit("20/minute")
-async def chat_stream(request: Request, payload: ChatRequest, uid: str = Depends(verify_firebase_token), x_gemini_api_key: Optional[str] = Header(None)):
-    """
-    Stream a response from the AI Engine to the frontend using SSE.
-    """
-
-    from backend.src.services.gemini_service import GeminiService
-    from backend.src.services.memory_service import MongoDBChatMemory
+async def chat_stream(
+    request: Request,
+    payload: ChatRequest,
+    uid: str = Depends(verify_firebase_token),
+    x_gemini_api_key: Optional[str] = Header(None),
+):
+    """Stream a response via SSE with non-blocking RAG lookup, SymPy hint, and Gemini -> Groq fallback."""
+    custom_key = x_gemini_api_key.strip() if x_gemini_api_key else None
 
     try:
-        store = build_pipeline()
-        engine = MathAIEngine(vector_store=store, session_id=payload.session_id)
-        engine.memory.uid = uid
-        
-        source_docs, context = engine._retrieve_context(payload.query)
-        chat_history = engine.memory.get_langchain_messages(limit=4)
-        engine.memory.add_message("human", payload.query)
+        def _prepare():
+            store = build_pipeline()
+            engine = MathAIEngine(vector_store=store, session_id=payload.session_id)
+            engine.memory.uid = uid
+            hint = engine._symbolic_hint(payload.query)
+            _, ctx = engine._retrieve_context(payload.query, uid=uid)
+            history = engine.memory.get_langchain_messages(limit=4)
+            return engine, hint, ctx, history
 
-        gemini = GeminiService(custom_api_key=x_gemini_api_key)
+        engine, sym_hint, context, chat_history = await asyncio.to_thread(_prepare)
+        if sym_hint:
+            context = f"{sym_hint}\n\n{context}" if context else sym_hint
 
-        import json
+        gemini = GeminiService(custom_api_key=custom_key)
+
         async def generate():
             full_response = ""
+            # Save human turn once streaming generator starts
+            engine.memory.add_message("human", payload.query)
+
             try:
-                if not settings.use_gemini and not x_gemini_api_key:
-                    raise Exception("Gemini is disabled via USE_GEMINI=false. Bypassing to fallback.")
-                    
+                if not settings.use_gemini and not custom_key:
+                    raise RuntimeError("Gemini disabled via USE_GEMINI=false; switching to Groq fallback.")
+
                 async for chunk in gemini.stream(payload.query, context=context, chat_history=chat_history):
                     full_response += chunk
                     yield f"data: {json.dumps({'content': chunk, 'type': 'token'})}\n\n"
-                
+
                 engine.memory.add_message("assistant", full_response)
                 yield "data: [DONE]\n\n"
             except Exception as e:
-                logger.error(f"Gemini Streaming error: {e}. Falling back to Groq...")
-                
+                logger.warning(f"Gemini streaming failed ({e}). Falling back to Groq...")
                 try:
-                    engine.llm = engine._init_llm() # Initialize Groq
-                    
-                    from backend.src.config import SYSTEM_TEMPLATE
-                    
-                    # Build simple prompt for Groq fallback using the master system template
-                    system_text = SYSTEM_TEMPLATE
-                    parts = [{"role": "system", "content": system_text}]
-                    if context:
-                        parts.append({"role": "system", "content": f"Context: {context}"})
+                    engine.llm = engine._init_llm()
+
+                    from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+
+                    system_text = SYSTEM_TEMPLATE.replace("{context}", context or "")
+                    langchain_msgs = [SystemMessage(content=system_text)]
                     for msg in chat_history:
-                        parts.append({"role": msg.type, "content": msg.content})
-                    parts.append({"role": "user", "content": payload.query})
-                    
-                    from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
-                    langchain_msgs = []
-                    for p in parts:
-                        if p["role"] == "system": langchain_msgs.append(SystemMessage(content=p["content"]))
-                        elif p["role"] == "user" or p["role"] == "human": langchain_msgs.append(HumanMessage(content=p["content"]))
-                        else: langchain_msgs.append(AIMessage(content=p["content"]))
+                        if getattr(msg, "type", "") in ("human", "user"):
+                            langchain_msgs.append(HumanMessage(content=msg.content))
+                        else:
+                            langchain_msgs.append(AIMessage(content=msg.content))
+                    langchain_msgs.append(HumanMessage(content=payload.query))
 
                     async for chunk in engine.llm.astream(langchain_msgs):
                         if chunk.content:
                             full_response += chunk.content
                             yield f"data: {json.dumps({'content': chunk.content, 'type': 'token'})}\n\n"
-                    
+
                     engine.memory.add_message("assistant", full_response)
                     yield "data: [DONE]\n\n"
-                    
                 except Exception as e2:
-                    logger.error(f"Groq Streaming error: {e2}")
-                    err_msg = f"\n\n⚠️ Streaming error: All Gemini and Groq models failed. API quotas might be exhausted."
-                    yield f"data: {json.dumps({'content': err_msg, 'type': 'token'})}\n\n"
+                    logger.error(f"Groq streaming fallback also failed: {e2}")
+                    err_payload = {
+                        "type": "error",
+                        "content": "⚠️ All AI providers failed. Please check your API keys or quota and try again.",
+                    }
+                    yield f"data: {json.dumps(err_payload)}\n\n"
                     yield "data: [DONE]\n\n"
 
         return StreamingResponse(generate(), media_type="text/event-stream")
-
     except Exception as e:
         logger.error(f"Chat stream endpoint error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to start chat stream.")
 
 
 @router.post("/vision/extract", response_model=VisionResponse)
 @limiter.limit("20/minute")
-async def extract_math_from_image(request: Request, file: UploadFile = File(...), solve: bool = Form(False), uid: str = Depends(verify_firebase_token), x_gemini_api_key: Optional[str] = Header(None)):
-    """Extract math from an uploaded image using Vision models."""
+async def extract_math_from_image(
+    request: Request,
+    file: UploadFile = File(...),
+    solve: bool = Form(False),
+    uid: str = Depends(verify_firebase_token),
+    x_gemini_api_key: Optional[str] = Header(None),
+):
+    """Extract math from an uploaded image using Gemini Vision."""
+    mime_type = (file.content_type or "").lower()
+    if mime_type not in _ALLOWED_IMAGE_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported image type '{mime_type or 'unknown'}'. Allowed: JPEG, PNG, WebP, GIF.",
+        )
+
+    image_bytes = await file.read()
+    if not image_bytes:
+        raise HTTPException(status_code=400, detail="Uploaded image file is empty.")
+    if len(image_bytes) > MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail="Image file exceeds the 10 MB limit.")
+    if not _matches_image_magic(image_bytes, mime_type):
+        raise HTTPException(status_code=400, detail="File content does not match the declared image format.")
+
+    custom_key = x_gemini_api_key.strip() if x_gemini_api_key else None
     try:
-        image_bytes = await file.read()
-        
-        if settings.use_gemini or x_gemini_api_key:
-            vision_service = GeminiVisionService(custom_api_key=x_gemini_api_key)
+        if settings.use_gemini or custom_key:
+            vision_service = GeminiVisionService(custom_api_key=custom_key)
         else:
-            from backend.src.services.gemini_service import GroqVisionService
             vision_service = GroqVisionService()
-        
+
         if solve:
-            result = vision_service.extract_and_solve(image_bytes, mime_type=file.content_type)
+            result = await asyncio.to_thread(vision_service.extract_and_solve, image_bytes, mime_type)
             return VisionResponse(
                 extracted_math=result["extracted"],
-                solution=result["solution"]
+                solution=result["solution"],
             )
-        else:
-            extracted = vision_service.extract_math_from_image(image_bytes, mime_type=file.content_type)
-            return VisionResponse(extracted_math=extracted)
-            
+        extracted = await asyncio.to_thread(vision_service.extract_math_from_image, image_bytes, mime_type)
+        return VisionResponse(extracted_math=extracted)
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e))
     except Exception as e:
         logger.error(f"Vision endpoint error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to process uploaded image.")
 
 
 @router.get("/history/{session_id}", response_model=HistoryResponse)
@@ -214,19 +250,19 @@ async def get_history(session_id: str, uid: str = Depends(verify_firebase_token)
     try:
         engine = MathAIEngine(session_id=session_id)
         engine.memory.uid = uid
-        history = engine.get_history()
-        # Convert MongoDB ObjectId to string for JSON serialization
-        messages = []
-        for msg in history:
-            messages.append({
+        history = await asyncio.to_thread(engine.get_history)
+        messages = [
+            {
                 "role": msg.get("role", "unknown"),
                 "content": msg.get("content", ""),
                 "timestamp": str(msg.get("timestamp", "")),
-            })
+            }
+            for msg in history
+        ]
         return HistoryResponse(session_id=session_id, messages=messages)
     except Exception as e:
         logger.error(f"History endpoint error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to fetch chat history.")
 
 
 @router.delete("/history/{session_id}")
@@ -235,8 +271,8 @@ async def clear_history(session_id: str, uid: str = Depends(verify_firebase_toke
     try:
         engine = MathAIEngine(session_id=session_id)
         engine.memory.uid = uid
-        engine.clear_memory()
+        await asyncio.to_thread(engine.clear_memory)
         return {"status": "ok", "message": f"History cleared for session {session_id}"}
     except Exception as e:
         logger.error(f"Clear history error: {e}")
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail="Failed to clear chat history.")

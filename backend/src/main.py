@@ -6,7 +6,6 @@ Run with: uvicorn backend.src.main:app --host 0.0.0.0 --port 8080
 """
 
 import logging
-import time
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -18,6 +17,8 @@ from backend.src.api.v1 import chat
 from backend.src.api.v1 import progress
 from backend.src.api.v1 import documents
 from backend.src.api.v1 import symbolic
+from backend.src.api.v1 import feedback
+from backend.src.api.v1 import quiz
 
 # ── Logging Setup ──────────────────────────────────────────────────────
 logging.basicConfig(
@@ -66,14 +67,20 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 
 # ── CORS Middleware ────────────────────────────────────────────────────
+_DEFAULT_CORS_ORIGINS = [
+    "http://localhost:3000",                # React dev server
+    "http://localhost:5173",                # Vite / Docker frontend
+    "http://localhost:8501",                # Streamlit (legacy)
+    "https://advanced-math-ai.vercel.app",  # Vercel production
+]
+_EXTRA_CORS_ORIGINS = [
+    origin.strip().rstrip("/")
+    for origin in settings.cors_origins.split(",")
+    if origin.strip() and origin.strip() != "*"
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",      # React dev server
-        "http://localhost:5173",      # Vite dev server
-        "http://localhost:8501",      # Streamlit
-        "https://advanced-math-ai.vercel.app", # Vercel production
-    ],
+    allow_origins=list(dict.fromkeys(_DEFAULT_CORS_ORIGINS + _EXTRA_CORS_ORIGINS)),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -84,8 +91,7 @@ app.include_router(chat.router)
 app.include_router(progress.router)
 app.include_router(documents.router)
 app.include_router(symbolic.router)
-
-from backend.src.api.v1 import quiz
+app.include_router(feedback.router)
 app.include_router(quiz.router, prefix="/api/v1/quiz", tags=["Quiz"])
 
 @app.get("/health")
@@ -111,8 +117,8 @@ async def health_check():
         "environment": settings.environment,
         "version": "1.0.0",
         "kb_docs": kb_docs,
-        "llm_model": settings.llm_model,
-        "vector_db": settings.vector_db_type,
+        "llm_model": settings.gemini_primary_model if settings.use_gemini else settings.llm_model,
+        "vector_db": settings.vector_db,
     }
 
 

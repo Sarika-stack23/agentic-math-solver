@@ -8,7 +8,6 @@ Contains:
 Extracted from main.py L815-L904 (Phase 0 security-fixed version).
 """
 
-import re
 import os
 import logging
 from typing import Optional
@@ -36,40 +35,13 @@ def safe_evaluate_expression(expr_str: str, x_array):
     """
     import sympy as sp
     import numpy as np
+    from backend.src.math.safe_parser import safe_parse_math
 
-    # Reject expressions containing dangerous patterns before parsing
-    _BLOCKED_PATTERNS = [
-        "__", "import", "exec", "eval", "compile", "open", "getattr",
-        "setattr", "delattr", "globals", "locals", "vars", "dir",
-        "breakpoint", "exit", "quit", "input", "print", "os.",
-        "sys.", "subprocess", "shutil", "pathlib",
-    ]
-    expr_lower = expr_str.lower().replace(" ", "")
-    for pattern in _BLOCKED_PATTERNS:
-        if pattern in expr_lower:
-            raise ValueError(f"Blocked: expression contains disallowed pattern '{pattern}'")
+    # Parse via strict AST allowlist — never calls eval() or sympify()
+    sym_expr = safe_parse_math(expr_str, allowed_variables={"x"})
 
-    # Replace caret with power operator
-    sanitized = re.sub(r'\^', '**', expr_str.strip())
-
-    # Define allowed SymPy symbols and functions for parsing
+    # Convert to numpy-callable function
     x = sp.Symbol("x")
-    _local_dict = {
-        "x": x, "e": sp.E, "pi": sp.pi,
-        "sin": sp.sin, "cos": sp.cos, "tan": sp.tan,
-        "exp": sp.exp, "log": sp.log, "ln": sp.log,
-        "sqrt": sp.sqrt, "abs": sp.Abs,
-        "arcsin": sp.asin, "arccos": sp.acos, "arctan": sp.atan,
-        "asin": sp.asin, "acos": sp.acos, "atan": sp.atan,
-        "sinh": sp.sinh, "cosh": sp.cosh, "tanh": sp.tanh,
-        "sec": sp.sec, "csc": sp.csc, "cot": sp.cot,
-        "ceiling": sp.ceiling, "floor": sp.floor,
-    }
-
-    # Parse through SymPy — rejects arbitrary Python code
-    sym_expr = sp.sympify(sanitized, locals=_local_dict)
-
-    # Convert to numpy-callable function — safe, no code execution
     f = sp.lambdify(x, sym_expr, modules=["numpy"])
     y = f(x_array)
 

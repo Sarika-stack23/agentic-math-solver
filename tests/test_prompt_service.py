@@ -1,63 +1,68 @@
-"""Tests for the PromptService."""
-
 import unittest
-from unittest.mock import patch, MagicMock
-from backend.src.services.prompt_service import PromptService, DEFAULT_SYSTEM_PROMPT
+from unittest.mock import MagicMock, patch
+
+from backend.src.services.prompt_service import (
+    DEFAULT_SYSTEM_PROMPT,
+    PromptService,
+    _PROMPT_CACHE,
+)
+
 
 class TestPromptService(unittest.TestCase):
 
-    @patch("backend.src.services.prompt_service.firestore")
-    def test_fallback_when_firestore_disabled(self, mock_firestore):
-        """Should return the local default prompt when firestore is disabled."""
-        with patch("backend.src.services.prompt_service.settings.use_firebase", False):
-            service = PromptService()
-            prompt = service.get_system_prompt()
-        
-        self.assertEqual(prompt, DEFAULT_SYSTEM_PROMPT)
-        mock_firestore.Client.assert_not_called()
+    def setUp(self):
+        _PROMPT_CACHE.clear()
 
-    @patch("backend.src.services.prompt_service.firestore")
-    def test_fallback_when_doc_missing(self, mock_firestore):
-        """Should return the local default prompt when Firestore doc doesn't exist."""
-        # Setup mock db
-        mock_db = MagicMock()
-        mock_doc = MagicMock()
-        mock_doc.exists = False
-        mock_db.collection().document().get.return_value = mock_doc
-        
-        with patch("backend.src.services.prompt_service.settings.use_firebase", True):
-            service = PromptService()
-            service.db = mock_db
-            prompt = service.get_system_prompt()
-            
+    @patch("backend.src.services.prompt_service.get_firestore_client")
+    @patch("backend.src.services.prompt_service.settings")
+    def test_fallback_when_firestore_disabled(self, mock_settings, mock_get_db):
+        mock_settings.use_firebase = False
+        service = PromptService()
+        prompt = service.get_system_prompt()
         self.assertEqual(prompt, DEFAULT_SYSTEM_PROMPT)
+        mock_get_db.assert_not_called()
 
-    @patch("backend.src.services.prompt_service.firestore")
-    def test_fetches_versioned_prompt(self, mock_firestore):
-        """Should return the requested version from Firestore."""
+    @patch("backend.src.services.prompt_service.get_firestore_client")
+    @patch("backend.src.services.prompt_service.settings")
+    def test_fetches_versioned_prompt(self, mock_settings, mock_get_db):
+        mock_settings.use_firebase = True
         mock_db = MagicMock()
         mock_doc = MagicMock()
         mock_doc.exists = True
         mock_doc.to_dict.return_value = {
-            "active_version": "v1",
+            "active_version": "v2",
             "versions": {
-                "v1": "Hello v1",
-                "v2": "Hello v2"
-            }
+                "v1": "Old prompt",
+                "v2": "New improved prompt",
+            },
         }
-        mock_db.collection().document().get.return_value = mock_doc
-        
-        with patch("backend.src.services.prompt_service.settings.use_firebase", True):
-            service = PromptService()
-            service.db = mock_db
-            
-            # Fetch latest (should resolve to active_version v1)
-            prompt_latest = service.get_system_prompt(version="latest")
-            self.assertEqual(prompt_latest, "Hello v1")
-            
-            # Fetch v2 explicitly
-            prompt_v2 = service.get_system_prompt(version="v2")
-            self.assertEqual(prompt_v2, "Hello v2")
+        mock_db.collection.return_value.document.return_value.get.return_value = mock_doc
+        mock_get_db.return_value = mock_db
+
+        service = PromptService()
+        prompt = service.get_system_prompt(version="latest")
+        self.assertEqual(prompt, "New improved prompt")
+        mock_db.collection.assert_called_with("prompts")
+        mock_db.collection().document.assert_called_with("system_prompt")
+
+        # Specific version (use ab_test_group to bypass cached 'latest' key)
+        prompt_v1 = service.get_system_prompt(version="v1")
+        self.assertEqual(prompt_v1, "Old prompt")
+
+    @patch("backend.src.services.prompt_service.get_firestore_client")
+    @patch("backend.src.services.prompt_service.settings")
+    def test_fallback_when_doc_missing(self, mock_settings, mock_get_db):
+        mock_settings.use_firebase = True
+        mock_db = MagicMock()
+        mock_doc = MagicMock()
+        mock_doc.exists = False
+        mock_db.collection.return_value.document.return_value.get.return_value = mock_doc
+        mock_get_db.return_value = mock_db
+
+        service = PromptService()
+        prompt = service.get_system_prompt()
+        self.assertEqual(prompt, DEFAULT_SYSTEM_PROMPT)
+
 
 if __name__ == "__main__":
     unittest.main()

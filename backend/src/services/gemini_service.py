@@ -136,12 +136,17 @@ class GeminiService:
         return f"⚠️ Gemini API error: {last_error}"
 
     async def stream(self, user_input: str, context: str = "", chat_history: list = None) -> AsyncGenerator[str, None]:
-        """Stream a response token by token for SSE delivery."""
+        """Stream a response token by token for SSE delivery without blocking the event loop.
+
+        Raises RuntimeError if all Gemini models fail so callers (e.g. /chat/stream)
+        can cleanly trigger the Groq fallback provider.
+        """
+        import asyncio
         from google.genai import types
-        
+
         system_template = self.prompt_service.get_system_prompt()
         system_text = system_template.replace("{context}", context or "")
-        
+
         parts = [system_text + "\n\n"]
         if chat_history:
             for msg in chat_history:
@@ -159,42 +164,54 @@ class GeminiService:
             safety_settings=_get_safety_settings()
         )
 
-        try:
-            response_stream = client.models.generate_content_stream(
-                model=self.primary_model,
-                contents=prompt,
-                config=config
-            )
-            for chunk in response_stream:
-                if chunk.text:
-                    yield chunk.text
-        except Exception as e:
-            logger.error(f"Primary model {self.primary_model} streaming failed: {e}")
-            logger.info(f"Falling back to {self.fallback_model}...")
+        models_to_try = []
+        for m in [self.primary_model, self.fallback_model, "gemini-flash-lite-latest"]:
+            if m and m not in models_to_try:
+                models_to_try.append(m)
+
+        last_error = None
+        for model_name in models_to_try:
+            yielded_any = False
             try:
-                response_stream = client.models.generate_content_stream(
-                    model=self.fallback_model,
-                    contents=prompt,
-                    config=config
-                )
-                for chunk in response_stream:
-                    if chunk.text:
-                        yield chunk.text
-            except Exception as e2:
-                logger.error(f"Fallback model {self.fallback_model} streaming also failed: {e2}")
-                logger.info("Falling back to gemini-flash-lite-latest...")
-                try:
-                    response_stream = client.models.generate_content_stream(
-                        model="gemini-flash-lite-latest",
+                # Prefer native async streaming when available (google-genai SDK)
+                aio = getattr(client, "aio", None)
+                if aio is not None and hasattr(getattr(aio, "models", None), "generate_content_stream"):
+                    import inspect
+                    raw_stream = aio.models.generate_content_stream(
+                        model=model_name,
                         contents=prompt,
-                        config=config
+                        config=config,
                     )
-                    for chunk in response_stream:
-                        if chunk.text:
+                    response_stream = await raw_stream if inspect.iscoroutine(raw_stream) else raw_stream
+                    async for chunk in response_stream:
+                        if getattr(chunk, "text", None):
+                            yielded_any = True
                             yield chunk.text
-                except Exception as e3:
-                    logger.error(f"All Gemini streaming models failed: {e3}")
-                    yield f"\n\n⚠️ Streaming error: All Gemini models failed. You might be out of API quota."
+                else:
+                    # Thread-isolated fallback for sync clients/mocks
+                    def _collect():
+                        return list(client.models.generate_content_stream(
+                            model=model_name,
+                            contents=prompt,
+                            config=config,
+                        ))
+                    chunks = await asyncio.to_thread(_collect)
+                    for chunk in chunks:
+                        if getattr(chunk, "text", None):
+                            yielded_any = True
+                            yield chunk.text
+
+                if yielded_any:
+                    return
+                raise RuntimeError(f"Model {model_name} returned empty stream.")
+            except Exception as e:
+                last_error = e
+                logger.error(f"Gemini streaming model {model_name} failed: {e}")
+                if yielded_any:
+                    # Partial output already sent to client — don't replay from another model
+                    raise RuntimeError(f"Gemini stream interrupted on {model_name}: {e}") from e
+
+        raise RuntimeError(f"All Gemini streaming models failed: {last_error}") from last_error
 
 class GeminiVisionService:
     """Gemini Vision for extracting math from images."""
@@ -289,14 +306,16 @@ class GeminiVisionService:
             return {"extracted": "", "solution": f"⚠️ Error: {e}"}
 
 class GroqVisionService:
-    def __init__(self):
-        # Groq has decommissioned their vision models. We provide a mock fallback for local testing.
-        pass
-        
+    """Explicit error responder when Gemini Vision is disabled/unavailable."""
+
     def extract_math_from_image(self, image_bytes: bytes, mime_type: str = "image/jpeg") -> str:
-        return "x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}\n\n(Note: This is a mock response because Groq vision models are currently offline. Please add a Gemini API Key to use real vision extraction.)"
+        raise RuntimeError(
+            "Vision extraction requires a Gemini API key. Configure GEMINI_API_KEY "
+            "or provide your own key in Settings."
+        )
 
     def extract_and_solve(self, image_bytes: bytes, mime_type: str = "image/jpeg") -> Dict[str, str]:
-        extracted = "x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}"
-        solution = "To solve this, we use the quadratic formula...\n\n(Note: This is a mock response because Groq vision models are currently offline. Please add a Gemini API Key to use real vision extraction.)"
-        return {"extracted": extracted, "solution": solution}
+        raise RuntimeError(
+            "Vision extraction requires a Gemini API key. Configure GEMINI_API_KEY "
+            "or provide your own key in Settings."
+        )

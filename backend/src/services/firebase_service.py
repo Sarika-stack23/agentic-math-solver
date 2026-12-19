@@ -31,16 +31,20 @@ def init_firebase():
     from firebase_admin import firestore
 
     try:
-        if os.environ.get("FIREBASE_KEY_JSON"):
+        raw_json = os.environ.get("FIREBASE_KEY_JSON") or os.environ.get("FIREBASE_SERVICE_ACCOUNT")
+        if raw_json:
             import json
-            cred_dict = json.loads(os.environ.get("FIREBASE_KEY_JSON"))
+            cred_dict = json.loads(raw_json)
+            if not isinstance(cred_dict, dict):
+                raise ValueError("Firebase service account JSON must decode to an object.")
             cred = credentials.Certificate(cred_dict)
         else:
             cred_path = settings.firebase_credentials_path
             if not cred_path or not os.path.exists(cred_path):
                 logger.warning(
-                    f"Firebase credentials not found. "
-                    "Running in unauthenticated/memory-fallback mode."
+                    "Firebase credentials not found (checked FIREBASE_KEY_JSON, "
+                    "FIREBASE_SERVICE_ACCOUNT, and FIREBASE_CREDENTIALS_PATH). "
+                    "Firebase Admin SDK was not initialized."
                 )
                 return
             cred = credentials.Certificate(cred_path)

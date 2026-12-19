@@ -1,5 +1,3 @@
-version: "3.8"
-
 services:
   # ── FastAPI Backend ──────────────────────────────────────────────────
   api:
@@ -12,10 +10,9 @@ services:
       - .env
     environment:
       - ENVIRONMENT=development
+      - PORT=8080
       - PYTHONPATH=/app
-    volumes:
-      - ./chroma_db:/app/chroma_db
-      - ./faiss_index:/app/faiss_index
+      - CORS_ORIGINS=http://localhost:5173
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')"]
       interval: 30s
@@ -23,15 +20,24 @@ services:
       retries: 3
       start_period: 60s
 
-  # ── React Frontend (Vite Dev Server) ─────────────────────────────────
+  # ── React Frontend (Production build served by nginx on 5173) ────────
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      args:
+        # Must be browser-reachable (NOT http://api:8080)
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:8080}
+        VITE_FIREBASE_API_KEY: ${VITE_FIREBASE_API_KEY:-}
+        VITE_FIREBASE_AUTH_DOMAIN: ${VITE_FIREBASE_AUTH_DOMAIN:-}
+        VITE_FIREBASE_PROJECT_ID: ${VITE_FIREBASE_PROJECT_ID:-}
+        VITE_FIREBASE_STORAGE_BUCKET: ${VITE_FIREBASE_STORAGE_BUCKET:-}
+        VITE_FIREBASE_MESSAGING_SENDER_ID: ${VITE_FIREBASE_MESSAGING_SENDER_ID:-}
+        VITE_FIREBASE_APP_ID: ${VITE_FIREBASE_APP_ID:-}
+        VITE_FIREBASE_MEASUREMENT_ID: ${VITE_FIREBASE_MEASUREMENT_ID:-}
+        VITE_DEV_AUTH_BYPASS: "false"
     ports:
       - "5173:5173"
-    environment:
-      - VITE_API_URL=http://api:8080
     depends_on:
       api:
         condition: service_healthy

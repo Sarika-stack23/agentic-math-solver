@@ -1,40 +1,57 @@
 """
 Chat Memory Service — Firestore-backed persistent chat history.
 
-Provides per-session chat history with Firestore persistence and
-in-memory fallback when Firestore is unavailable.
-Replaces the MongoDB implementation from Phase 1.
+Provides per-user, per-session chat history with Firestore persistence and a
+shared process-level in-memory fallback (so multi-turn history persists across
+requests even when Firestore is disabled/unavailable).
 """
 
 import logging
+import threading
 from datetime import datetime, timezone
-from typing import List, Dict
+from typing import Dict, List, Tuple
 
-from backend.src.config import settings
 from backend.src.services.firebase_service import get_firestore_client
 
 try:
-    from langchain_core.messages import HumanMessage, AIMessage
+    from langchain_core.messages import AIMessage, HumanMessage
 except ImportError:
-    from langchain.schema import HumanMessage, AIMessage
+    from langchain.schema import AIMessage, HumanMessage
 
 logger = logging.getLogger("math_assistant.memory")
 
+_LOCK = threading.RLock()
+_MEMORY_STORE: Dict[Tuple[str, str], List[Dict]] = {}
+
+
+def clear_all_in_memory_history() -> None:
+    """Clear the process-level in-memory store (useful for isolated tests)."""
+    with _LOCK:
+        _MEMORY_STORE.clear()
+
 
 class FirestoreChatMemory:
-    """Per-session chat memory with Firestore persistence and in-memory fallback."""
+    """Per-session chat memory with Firestore persistence and shared in-memory fallback."""
 
     def __init__(self, uid: str = "anonymous", session_id: str = "default"):
         self.uid = uid
         self.session_id = session_id
-        self._memory: List[Dict] = []
         self.db = get_firestore_client()
+
+    def _key(self) -> Tuple[str, str]:
+        return (self.uid or "anonymous", self.session_id or "default")
 
     def _get_collection_ref(self):
         """Get a reference to the session's messages subcollection."""
         if not self.db:
             return None
-        return self.db.collection("users").document(self.uid).collection("sessions").document(self.session_id).collection("messages")
+        return (
+            self.db.collection("users")
+            .document(self.uid)
+            .collection("sessions")
+            .document(self.session_id)
+            .collection("messages")
+        )
 
     def add_message(self, role: str, content: str):
         """Add a message to chat history."""
@@ -43,7 +60,7 @@ class FirestoreChatMemory:
             "content": content,
             "timestamp": datetime.now(timezone.utc),
         }
-        
+
         col_ref = self._get_collection_ref()
         if col_ref is not None:
             try:
@@ -52,9 +69,10 @@ class FirestoreChatMemory:
             except Exception as e:
                 logger.error(f"Failed to add message to Firestore: {e}")
 
-        # Fallback to in-memory
+        # Shared process-level in-memory fallback
         msg["session_id"] = self.session_id
-        self._memory.append(msg)
+        with _LOCK:
+            _MEMORY_STORE.setdefault(self._key(), []).append(msg)
 
     def get_history(self, limit: int = 20) -> List[Dict]:
         """Retrieve recent chat history for this session."""
@@ -73,17 +91,17 @@ class FirestoreChatMemory:
             except Exception as e:
                 logger.error(f"Failed to get history from Firestore: {e}")
 
-        # Fallback to in-memory
-        return self._memory[-limit:]
+        with _LOCK:
+            return list(_MEMORY_STORE.get(self._key(), [])[-limit:])
 
     def get_langchain_messages(self, limit: int = 10):
         """Convert chat history to LangChain message objects."""
         history = self.get_history(limit)
         result = []
         for msg in history:
-            if msg.get("role") == "human":
+            if msg.get("role") in ("human", "user"):
                 result.append(HumanMessage(content=msg.get("content", "")))
-            elif msg.get("role") == "assistant":
+            elif msg.get("role") in ("assistant", "ai"):
                 result.append(AIMessage(content=msg.get("content", "")))
         return result
 
@@ -103,7 +121,9 @@ class FirestoreChatMemory:
             except Exception as e:
                 logger.error(f"Failed to clear history in Firestore: {e}")
 
-        self._memory.clear()
+        with _LOCK:
+            _MEMORY_STORE.pop(self._key(), None)
 
-# Maintain backward compatibility name for the MathAIEngine import during transition
+
+# Maintain backward compatibility alias for existing imports
 MongoDBChatMemory = FirestoreChatMemory

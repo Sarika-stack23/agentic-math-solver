@@ -4,34 +4,18 @@
 
   # 🧮 Agentic Math Solver
 
-  **A multi-agent AI mathematics tutor with LangGraph orchestration, MCP tooling, and a premium React UI — built for students, powered by Gemini & Groq.**
+  **An AI mathematics tutor with FastAPI, LangGraph orchestration, SymPy symbolic verification, Qdrant RAG, MCP tool servers, and a React 19 UI — powered by Gemini & Groq.**
 
   [![Live Demo](https://img.shields.io/badge/🌐_Live_Demo-Vercel-000?style=for-the-badge&logo=vercel)](https://advanced-math-ai.vercel.app)
   [![API Docs](https://img.shields.io/badge/📡_API-Hugging_Face-yellow?style=for-the-badge&logo=huggingface)](https://false45-math-api.hf.space/docs)
   [![License: MIT](https://img.shields.io/badge/License-MIT-A855F7?style=for-the-badge)](LICENSE)
-  [![Python 3.9+](https://img.shields.io/badge/Python-3.9+-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://python.org)
+  [![Python 3.11](https://img.shields.io/badge/Python-3.11-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://python.org)
   [![React 19](https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react&logoColor=white)](https://react.dev)
-  [![FastAPI](https://img.shields.io/badge/FastAPI-0.100+-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
+  [![FastAPI](https://img.shields.io/badge/FastAPI-0.111+-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com)
   [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?style=for-the-badge&logo=docker&logoColor=white)](Dockerfile)
-  [![Tests](https://img.shields.io/badge/Tests-19_Suites-22C55E?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
+  [![Tests](https://img.shields.io/badge/Tests-16_Suites-22C55E?style=for-the-badge&logo=pytest&logoColor=white)](tests/)
 
 </div>
-
-<br />
-
-<div align="center">
-  <strong>
-    <a href="#-features">Features</a> · 
-    <a href="#-architecture">Architecture</a> · 
-    <a href="#-tech-stack">Tech Stack</a> · 
-    <a href="#-screenshots">Screenshots</a> · 
-    <a href="#-getting-started">Getting Started</a> · 
-    <a href="#-roadmap">Roadmap</a> · 
-    <a href="#-contributing">Contributing</a>
-  </strong>
-</div>
-
-<br />
 
 ---
 
@@ -39,140 +23,15 @@
 
 | | Feature | Description |
 | :---: | :--- | :--- |
-| 🧠 | **Intelligent Math Chat** | Real-time AI tutor with step-by-step reasoning. Renders complex equations perfectly via LaTeX (KaTeX). Powered by a LangGraph multi-agent pipeline with plan → solve → verify → format stages. |
-| 📸 | **Multimodal Input** | Upload PDFs or use your camera to scan handwritten math problems. Google Gemini Vision extracts and solves them instantly. |
-| 📚 | **NCERT Quiz Engine** | Interactive MCQs for Class 9–10 students powered by **Qdrant Vector DB** and **RAG** (Retrieval-Augmented Generation). |
-| 📐 | **Symbolic Math Engine** | Dedicated SymPy computation engine — differentiate, integrate, find roots, and plot 2D function graphs dynamically. |
-| 📈 | **Progress Dashboard** | Tracks streaks, accuracy, and weak topics with **Firebase Auth** + a live **Recharts** line graph. |
-| 🔗 | **MCP Tool Servers** | 6 sandboxed Model Context Protocol servers (SymPy, Calculator, Graph Plotter, Python Executor, Image Solver, PDF Reader) give the AI real computation power instead of hallucinating math. |
-| 🎨 | **Premium UI/UX** | Dark-mode-first React SPA with glassmorphism, micro-animations, and mobile-responsive design via Vite. |
+| 🧠 | **Streaming Math Chat** | `POST /api/v1/chat/stream` delivers SSE responses with LaTeX (KaTeX) rendering, SymPy verification hints, per-user Qdrant RAG retrieval, and automatic **Gemini → Groq** fallback. Supports Bring Your Own Key (BYOK) via the sidebar **API Key** modal. |
+| 🔄 | **LangGraph Multi-Agent Sync API** | `POST /api/v1/chat` runs a stateful LangGraph workflow (`classify` → parallel `retrieve_rag` + `retrieve_memory` → `solve` → `verify` with up to 2 retries → `format`) using Gemini/Groq tool-calling agents and MCP/SymPy tools. |
+| 📸 | **Multimodal Input** | Upload math images or scan via camera (`POST /api/v1/vision/extract`, Gemini Vision, max 10 MB), or upload PDFs (`POST /api/v1/documents/upload`, max 10 MB) indexed into Qdrant with strict per-user isolation. |
+| 📚 | **NCERT Practice Panel** | Browse Class 9–10 chapters/exercises parsed directly from `backend/knowledge-base/` (505 questions) with hints, step-by-step explanations, and contextual follow-up sessions. |
+| 📐 | **Symbolic Math & Graphing** | Interactive 2D plotter (`mathjs` + Recharts) paired with a hardened AST-allowlisted SymPy API (`POST /api/v1/symbolic`) for differentiation, integration, equation solving, and simplification (no `eval()` / unsanitized `sympify()`). |
+| 📈 | **Progress Dashboard** | Tracks streaks, total solved, accuracy, weak topics, and 14-day activity via Firebase Auth + Firestore (with in-memory fallback for local development). |
+| 🔗 | **MCP Tool Servers** | 6 tool server definitions under `mcp-servers/` (SymPy, Calculator, Graph Plotter, PDF Reader, Image Solver, Python Executor), loaded in-process via `mcp_registry.py` with safe SymPy fallback when `fastmcp` is unavailable. |
 
----
-
-## 🏗 Architecture
-
-The system uses **LangGraph** for stateful multi-agent orchestration, with **Google ADK agents** as specialized reasoning nodes and **MCP servers** as sandboxed tool backends.
-
-```mermaid
-graph TD
-    %% ─── Frontend ───────────────────────────────────────────────
-    Client["🖥️ React SPA<br/>(Vite + TypeScript)"]
-
-    %% ─── API Gateway ────────────────────────────────────────────
-    subgraph API["⚡ API Layer"]
-        FastAPI["FastAPI Gateway"]
-        Auth["Firebase Auth<br/>Middleware"]
-    end
-
-    %% ─── LangGraph Orchestrator ─────────────────────────────────
-    subgraph Orchestration["🔄 LangGraph State Machine"]
-        Planner["📋 Planner Node"]
-        RAG["📖 RAG Node"]
-        Memory["🧠 Memory Node"]
-        Solver["🔧 Solver Node"]
-        Verifier["✅ Verifier Node"]
-        Formatter["🎨 Format Node"]
-    end
-
-    %% ─── Data Stores ────────────────────────────────────────────
-    subgraph Storage["💾 Storage"]
-        Firestore[("Firestore")]
-        Qdrant[("Qdrant<br/>Vector DB")]
-    end
-
-    %% ─── MCP Tool Servers ───────────────────────────────────────
-    subgraph MCP["🔌 MCP Tool Servers"]
-        SymPy["SymPy MCP"]
-        Calc["Calculator MCP"]
-        GraphPlot["Graph Plotter MCP"]
-        PyExec["Python Sandbox MCP"]
-        ImgSolver["Image Solver MCP"]
-        PDFReader["PDF Reader MCP"]
-    end
-
-    %% ─── Connections ────────────────────────────────────────────
-    Client -- "SSE Stream" --> FastAPI
-    FastAPI --> Auth
-    FastAPI --> Planner
-
-    Planner --> RAG
-    Planner --> Memory
-    RAG --> Solver
-    Memory --> Solver
-    Solver --> Verifier
-    Verifier -- "❌ Retry" --> Solver
-    Verifier -- "✅ Pass" --> Formatter
-    Formatter --> Client
-
-    Memory -.-> Firestore
-    RAG -.-> Qdrant
-
-    Solver --> SymPy
-    Solver --> Calc
-    Solver --> GraphPlot
-    Solver --> PyExec
-    Solver --> ImgSolver
-    Solver --> PDFReader
-```
-
-> **How it works:** The user's question enters the LangGraph state machine. The **Planner** classifies it, the **RAG** and **Memory** nodes fetch relevant context in parallel, the **Solver** generates a solution using MCP tools for real computation, the **Verifier** checks correctness (retrying up to 3× if wrong), and the **Formatter** adds LaTeX styling before streaming back to the client.
-
----
-
-## 💻 Tech Stack
-
-### Frontend
-![React](https://img.shields.io/badge/React_19-20232A?style=flat-square&logo=react&logoColor=61DAFB)
-![TypeScript](https://img.shields.io/badge/TypeScript-007ACC?style=flat-square&logo=typescript&logoColor=white)
-![Vite](https://img.shields.io/badge/Vite-B73BFE?style=flat-square&logo=vite&logoColor=FFD62E)
-![Firebase](https://img.shields.io/badge/Firebase-FFCA28?style=flat-square&logo=firebase&logoColor=white)
-![Vercel](https://img.shields.io/badge/Vercel-000?style=flat-square&logo=vercel&logoColor=white)
-
-- **KaTeX** — LaTeX math rendering
-- **Recharts** — interactive data visualization
-- **Lucide React** — modern icon library
-- **React Markdown** — rich text formatting
-
-### Backend
-![Python](https://img.shields.io/badge/Python_3.9+-3776AB?style=flat-square&logo=python&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)
-![Docker](https://img.shields.io/badge/Docker-2CA5E0?style=flat-square&logo=docker&logoColor=white)
-![LangChain](https://img.shields.io/badge/LangChain-1C3C3C?style=flat-square&logo=langchain&logoColor=white)
-
-- **LangGraph** — multi-agent state machine orchestration
-- **Google ADK** — agent development kit for specialized reasoning
-- **Gemini 2.5 Flash** — primary LLM (multimodal)
-- **Groq (Llama 3.3 70B)** — fast inference fallback
-- **SymPy** — symbolic mathematics engine
-- **Qdrant** — vector database for NCERT RAG
-- **Firebase Admin** — Firestore + Auth
-
-### DevOps
-![GitHub Actions](https://img.shields.io/badge/GitHub_Actions-2088FF?style=flat-square&logo=githubactions&logoColor=white)
-![Hugging Face](https://img.shields.io/badge/Hugging_Face-FFD21E?style=flat-square&logo=huggingface&logoColor=000)
-
-- **CI/CD** — GitHub Actions with automated testing
-- **Backend Hosting** — Hugging Face Spaces (Docker)
-- **Frontend Hosting** — Vercel
-- **Containerization** — Docker + Docker Compose
-
----
-
-## 📸 Screenshots
-
-<div align="center">
-  <table>
-    <tr>
-      <td align="center"><b>💬 AI Chat (Math Solving)</b><br/><img src="screenshots/chat_solving.png" width="400" alt="AI Chat Solving" /></td>
-      <td align="center"><b>📚 NCERT Quiz Engine</b><br/><img src="screenshots/ncert_quiz.png" width="400" alt="NCERT Quiz Engine" /></td>
-    </tr>
-    <tr>
-      <td align="center"><b>📐 Interactive Graphing (SymPy)</b><br/><img src="screenshots/graphing.png" width="400" alt="Interactive Graphing" /></td>
-      <td align="center"><b>📊 Learning Dashboard</b><br/><img src="screenshots/dashboard.png" width="400" alt="Learning Dashboard" /></td>
-    </tr>
-  </table>
-</div>
-
+> **Security Note:** All symbolic math endpoints and MCP servers parse expressions via `backend/src/math/safe_parser.py` (strict Python AST allowlist → SymPy, with length/depth/node/exponent/factorial limits). `python-executor-mcp` requires a Docker daemon and is not supported inside serverless hosts (Cloud Run / Hugging Face Spaces / Render).
 
 ---
 
@@ -180,22 +39,20 @@ graph TD
 
 ### Prerequisites
 
-- **Python 3.9+** and pip
-- **Node.js 18+** and npm
-- **Docker** (optional)
+- **Python 3.11** and pip (recommended; matches `runtime.txt` and Docker images)
+- **Node.js 22+** (or 18+) and npm
+- **Docker** (optional, for Option 1)
 
-### Option 1 — Docker Compose (Recommended)
+### Option 1 — Docker Compose
 
 ```bash
-# Clone the repository
 git clone https://github.com/Sarika-stack23/agentic-math-solver.git
 cd agentic-math-solver
 
-# Configure environment
+# Configure environment variables (see table below)
 cp .env.example .env
-# Edit .env with your API keys (GEMINI_API_KEY, GROQ_API_KEY, etc.)
 
-# Start all services
+# Build and start backend (8080) and frontend (5173)
 docker compose up --build
 ```
 
@@ -205,46 +62,107 @@ docker compose up --build
 | API Docs (Swagger) | `http://localhost:8080/docs` |
 | Frontend | `http://localhost:5173` |
 
+> **Note:** Docker Compose embeds `VITE_API_URL=http://localhost:8080` (browser-reachable) and disables the dev auth bypass (`VITE_DEV_AUTH_BYPASS=false`). Provide `VITE_FIREBASE_*` values in `.env` or shell environment for Google Sign-In.
+
 ### Option 2 — Local Development
 
-#### Backend
+#### 1. Backend (run from repository root)
 
 ```bash
-cd backend
-python3 -m venv venv
-source venv/bin/activate        # macOS/Linux
-# venv\Scripts\activate         # Windows
+python3.11 -m venv backend/venv
+source backend/venv/bin/activate        # macOS/Linux
+# backend\venv\Scripts\activate         # Windows
 
-pip install -r requirements.txt
+pip install -r backend/requirements.txt
 
-# Configure environment
-cp ../.env.example ../.env
-# Edit .env with your API keys
+cp .env.example .env
+# Edit .env with your API keys (GEMINI_API_KEY and/or GROQ_API_KEY)
 
-uvicorn src.main:app --reload --port 8080
+# Start FastAPI from the REPO ROOT so `backend.src.*` imports resolve cleanly
+uvicorn backend.src.main:app --reload --port 8080
 ```
 
-#### Frontend
+#### 2. Frontend
 
 ```bash
 cd frontend
-npm install
+npm install --legacy-peer-deps
 
-# Create frontend .env
-echo "VITE_API_URL=http://localhost:8080" > .env
+# Create frontend/.env
+cat <<'EOF' > .env
+VITE_API_URL=http://localhost:8080
+# For real Google Sign-In, add your Firebase web app config:
+# VITE_FIREBASE_API_KEY=...
+# VITE_FIREBASE_AUTH_DOMAIN=...
+# VITE_FIREBASE_PROJECT_ID=...
+# VITE_FIREBASE_STORAGE_BUCKET=...
+# VITE_FIREBASE_MESSAGING_SENDER_ID=...
+# VITE_FIREBASE_APP_ID=...
+#
+# Optional: local-only auth bypass (ONLY works with `npm run dev` + backend ENVIRONMENT=development)
+VITE_DEV_AUTH_BYPASS=true
+EOF
 
 npm run dev
 ```
 
-### Environment Variables
+---
+
+## ⚙️ Environment Variables
+
+### Backend (`.env` at repository root)
+
+| Variable | Required | Default | Description |
+| :--- | :---: | :--- | :--- |
+| `GEMINI_API_KEY` | Recommended | `""` | [Google AI Studio](https://aistudio.google.com/apikey) key (text, vision, embeddings). |
+| `GROQ_API_KEY` | Recommended | `""` | [Groq Console](https://console.groq.com/keys) key (fallback / Llama 3.3 70B). |
+| `USE_GEMINI` | No | `true` | Prefer Gemini over Groq when both keys are present. |
+| `USE_LANGGRAPH` | No | `true` | Use LangGraph pipeline on `POST /api/v1/chat`. |
+| `USE_ADK` | No | `true` | Legacy orchestrator toggle when `USE_LANGGRAPH=false`. |
+| `USE_MCP` | No | `true` | Enable MCP tool discovery in `SolverAgent` (falls back to safe local SymPy tools if `fastmcp` is unavailable). |
+| `USE_FIREBASE` | No | `true` | Enable Firebase Auth + Firestore. Set `false` for anonymous local testing. |
+| `FIREBASE_KEY_JSON` | Prod* | `""` | Inline Firebase Admin service account JSON string. |
+| `FIREBASE_SERVICE_ACCOUNT` | Prod* | `""` | Alternative env var name for inline service account JSON (used by Cloud Run deploy). |
+| `FIREBASE_CREDENTIALS_PATH` | Local* | `""` | Path to local Firebase Admin SDK JSON file (*provide one of the three when `USE_FIREBASE=true`). |
+| `QDRANT_URL` | No | `:memory:` | Qdrant URL (use Qdrant Cloud or self-hosted for persistence across restarts). |
+| `QDRANT_API_KEY` | No | `""` | API key for Qdrant Cloud. |
+| `GOOGLE_API_KEY` | No | `""` | Optional override for Google embeddings (`GEMINI_API_KEY` is used by default). |
+| `CORS_ORIGINS` | No | `""` | Comma-separated extra allowed frontend origins (no `*`). |
+| `ENVIRONMENT` | No | `development` | `development` / `testing` / `staging` / `production`. Dev `test-token` bypass is rejected outside `development`/`testing`. |
+| `HOST` / `PORT` | No | `0.0.0.0` / `8080` | Server bind host and port (`backend/Dockerfile` defaults to `7860` for Hugging Face Spaces). |
+| `LOG_LEVEL` | No | `INFO` | Python logging level. |
+
+### Frontend (`frontend/.env`, embedded at build time)
 
 | Variable | Required | Description |
 | :--- | :---: | :--- |
-| `GEMINI_API_KEY` | ✅ | [Google AI Studio](https://aistudio.google.com/apikey) — free tier available |
-| `GROQ_API_KEY` | ✅ | [Groq Console](https://console.groq.com/keys) — free tier available |
-| `USE_GEMINI` | — | Set to `true` to use Gemini as primary model (default: `true`) |
-| `USE_FIREBASE` | — | Set to `true` to enable Firebase Auth + Firestore |
-| `FIREBASE_CREDENTIALS_PATH` | — | Path to Firebase Admin SDK JSON file |
+| `VITE_API_URL` | ✅ | Browser-reachable backend base URL (e.g. `http://localhost:8080`, no trailing slash). |
+| `VITE_FIREBASE_API_KEY` | Prod | Firebase Web App API key. |
+| `VITE_FIREBASE_AUTH_DOMAIN` | Prod | Firebase Auth domain (`<project>.firebaseapp.com`). |
+| `VITE_FIREBASE_PROJECT_ID` | Prod | Firebase project ID. |
+| `VITE_FIREBASE_STORAGE_BUCKET` | Prod | Firebase storage bucket. |
+| `VITE_FIREBASE_MESSAGING_SENDER_ID` | Prod | Firebase messaging sender ID. |
+| `VITE_FIREBASE_APP_ID` | Prod | Firebase web app ID. |
+| `VITE_FIREBASE_MEASUREMENT_ID` | No | Optional Firebase Analytics measurement ID. |
+| `VITE_DEV_AUTH_BYPASS` | No | Set `true` **only** for local `npm run dev`; automatically stripped from production builds. |
+
+---
+
+## 🧪 Testing
+
+```bash
+# Backend unit tests (mocked / local suites)
+ENVIRONMENT=testing USE_FIREBASE=false GEMINI_API_KEY=test-placeholder GROQ_API_KEY=test-placeholder \
+  pytest tests/ -v --tb=short
+
+# Frontend typecheck, lint, and production build
+cd frontend
+npx tsc -b --noEmit
+npm run lint
+npm run build
+```
+
+> Note: `tests/test_mcp_servers.py` requires `fastmcp` (included in `backend/requirements.txt`). Live deployment verification requires configured Firebase, Gemini/Groq, and Qdrant credentials.
 
 ---
 
@@ -254,96 +172,35 @@ npm run dev
 agentic-math-solver/
 ├── backend/
 │   ├── src/
-│   │   ├── agents/           # ADK agent definitions (Planner, Solver, Verifier, etc.)
-│   │   ├── api/              # FastAPI routes (chat, progress, quiz, vision)
-│   │   ├── graph/            # LangGraph state machine orchestration
-│   │   ├── math/             # Symbolic math engine (SymPy)
-│   │   ├── services/         # Qdrant, Firebase, and external service connectors
-│   │   ├── config.py         # Centralized configuration
-│   │   └── main.py           # FastAPI application entrypoint
-│   ├── knowledge-base/       # NCERT markdown files for RAG retrieval
-│   ├── Dockerfile            # Backend container image
-│   └── requirements.txt      # Python dependencies
-│
+│   │   ├── agents/           # Planner, Memory, Solver, Verifier, Formatter, MCP registry
+│   │   ├── api/              # FastAPI routes (chat, vision, documents, progress, quiz, symbolic) + auth
+│   │   ├── graph/            # LangGraph state machine
+│   │   ├── math/             # safe_parser.py (AST allowlist), symbolic_engine.py, graph_utils.py
+│   │   ├── services/         # Qdrant singleton, Firebase, Gemini, Groq, Memory, Prompt, Evaluation
+│   │   ├── config.py         # Pydantic Settings (loads repo-root .env)
+│   │   └── main.py           # FastAPI entrypoint
+│   ├── knowledge-base/       # NCERT Class 9–10 markdown corpus (201 files, 505 quiz questions)
+│   ├── Dockerfile            # Backend container image (repo-root build context, PORT=7860)
+│   └── requirements.txt      # Canonical Python dependencies
 ├── frontend/
 │   ├── src/
-│   │   ├── components/       # React components (Chat, Quiz, Graphing, Dashboard)
-│   │   ├── context/          # Firebase Auth state management
-│   │   ├── App.tsx           # Main application shell
-│   │   └── index.css         # Glassmorphism UI styles
-│   ├── vercel.json           # Vercel SPA routing config
-│   └── package.json          # Node dependencies
-│
-├── mcp-servers/              # Model Context Protocol tool servers
-│   ├── calculator-mcp/       # Basic arithmetic operations
-│   ├── graph-plotter-mcp/    # 2D function graph generation
-│   ├── image-solver-mcp/     # Gemini Vision image processing
-│   ├── pdf-reader-mcp/       # PDF text extraction
-│   ├── python-executor-mcp/  # Sandboxed Python code execution
-│   └── sympy-mcp/            # Symbolic math computation
-│
-├── tests/                    # 19 test suites (pytest)
-├── docs/                     # Architecture documentation
-├── screenshots/              # UI screenshots (dark & light mode)
-├── .github/workflows/        # CI/CD pipeline
-├── docker-compose.yml        # Multi-service orchestration
-├── render.yaml               # Render.com deployment config
-├── .env.example              # Environment variable template
-├── CONTRIBUTING.md            # Contribution guidelines
-├── CHANGELOG.md              # Version history
-└── LICENSE                   # MIT License
+│   │   ├── components/       # Chat, Quiz, Graphing, Dashboard, Settings (ApiKeyModal)
+│   │   ├── context/          # Firebase AuthContext (Google Sign-In + dev-only bypass)
+│   │   ├── lib/              # Shared API URL helper & buffered SSE stream client
+│   │   └── App.tsx           # Shell, routes, sidebar
+│   ├── Dockerfile            # Multi-stage Vite + nginx (port 5173)
+│   └── package.json
+├── mcp-servers/              # 6 MCP tool servers (SymPy, Calculator, Graph Plotter, PDF, Image, Python)
+├── firebase/firestore.rules  # Strict per-user Firestore rules (default deny)
+├── tests/                    # 16 Python test suites (pytest)
+├── docker-compose.yml
+├── render.yaml
+├── .env.example
+└── LICENSE
 ```
 
 ---
 
-## 🗺 Roadmap
+## 🤝 Contributing & License
 
-- [x] Multi-agent LangGraph orchestration pipeline
-- [x] MCP tool server integration (6 servers)
-- [x] Multimodal input (camera + PDF)
-- [x] NCERT RAG quiz engine with Qdrant
-- [x] Firebase Auth + progress tracking dashboard
-- [x] Premium dark-mode-first UI with glassmorphism
-- [x] Docker containerization + CI/CD pipeline
-- [x] Deployed to Vercel (frontend) + Hugging Face (backend)
-- [ ] Voice input for math questions (Web Speech API)
-- [ ] Multi-language support (Hindi, Spanish, French)
-- [ ] Collaborative study rooms (WebSocket)
-- [ ] Export solutions to PDF
-- [ ] Spaced repetition algorithm for quiz scheduling
-- [ ] Parent/teacher dashboard with student analytics
-
----
-
-## 🤝 Contributing
-
-Contributions are welcome! Please read the [Contributing Guide](CONTRIBUTING.md) for details on:
-
-- Setting up your development environment
-- Code style guidelines
-- Pull request process
-- Bug reports and feature requests
-
----
-
-## 📄 License
-
-This project is licensed under the **MIT License** — see the [LICENSE](LICENSE) file for details.
-
----
-
-<div align="center">
-
-  **[⬆ Back to Top](#-agentic-math-solver)**
-
-  <br />
-
-  Built with ❤️ for students learning mathematics.
-
-  <br />
-
-  <a href="https://advanced-math-ai.vercel.app">
-    <img src="https://img.shields.io/badge/Try_the_Live_Demo-000?style=for-the-badge&logo=vercel&logoColor=white" alt="Try Live Demo" />
-  </a>
-
-</div>
+Contributions are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Licensed under the [MIT License](LICENSE).

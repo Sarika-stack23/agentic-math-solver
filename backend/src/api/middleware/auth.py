@@ -20,19 +20,18 @@ security = HTTPBearer(auto_error=False)
 def verify_firebase_token(credentials: Optional[HTTPAuthorizationCredentials] = Depends(security)) -> str:
     """Verify the Firebase ID token and return the user's UID.
 
-    If USE_FIREBASE=false or no token is provided, returns 'anonymous'.
-    If a token is provided but invalid, raises HTTP 401.
+    - If USE_FIREBASE=false, returns 'anonymous'.
+    - If USE_FIREBASE=true and Firebase Admin is not initialized, fails closed (HTTP 503).
+    - A dummy 'test-token' is strictly restricted to development/testing environments
+      and is NEVER accepted in production or staging.
+    - Missing or invalid tokens raise HTTP 401.
     """
     if not settings.use_firebase:
         return "anonymous"
 
-    auth = get_auth()
-    if not auth:
-        # Firebase not initialized properly
-        return "anonymous"
+    env = (settings.environment or "").strip().lower()
 
-    if not credentials:
-        # Require authentication when Firebase is enabled
+    if not credentials or not credentials.credentials:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Missing or invalid authentication token",
@@ -41,9 +40,17 @@ def verify_firebase_token(credentials: Optional[HTTPAuthorizationCredentials] = 
 
     token = credentials.credentials
 
-    # For testing: accept a dummy token (never in production)
-    if token == "test-token" and settings.environment != "production":
+    # Strict allowlist: dev test-token bypass is ONLY allowed in local dev/test
+    if token == "test-token" and env in {"development", "testing"}:
         return "test-user-uid"
+
+    auth = get_auth()
+    if not auth:
+        logger.error("Firebase auth requested (USE_FIREBASE=true) but Firebase Admin SDK is not initialized.")
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication service is not properly configured.",
+        )
 
     try:
         decoded_token = auth.verify_id_token(token)
@@ -55,6 +62,6 @@ def verify_firebase_token(credentials: Optional[HTTPAuthorizationCredentials] = 
         logger.warning(f"Firebase token verification failed: {e}")
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"Invalid authentication token: {e}",
+            detail="Invalid or expired authentication token",
             headers={"WWW-Authenticate": "Bearer"},
         )

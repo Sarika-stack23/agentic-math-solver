@@ -1,113 +1,69 @@
 # Architecture Overview
 
-## The Advanced Mathematics AI Agent Platform
+## Agentic Math Solver — Verified Implementation Architecture
 
-This project implements a multi-agent orchestration architecture using **LangGraph**, the **Google ADK (Agent Development Kit)**, and the **Model Context Protocol (MCP)**.
+This document reflects the **actual, verified runtime architecture** of `backend/src/` and `frontend/src/`.
 
 ### Core Stack
-- **Frontend**: React 19 + Vite + TypeScript (SPA)
-- **Backend**: FastAPI + Python 3
-- **LLM**: Google Gemini (`gemini-2.5-flash`)
-- **Database**: Firestore (Chat history) + Qdrant (Vector database for RAG context)
-- **Deployment**: Google Cloud Run + Firebase Hosting
+- **Frontend**: React 19 + Vite + TypeScript SPA (KaTeX, Recharts, Lucide, React Markdown)
+- **Backend**: FastAPI + Python 3.11 (`backend/src/main.py`)
+- **Primary LLM**: Google Gemini (`gemini-2.0-flash`, fallback `gemini-flash-latest` → `gemini-flash-lite-latest`), configured via `GEMINI_API_KEY` or BYOK `X-Gemini-API-Key` header
+- **Fallback LLM**: Groq (`llama-3.3-70b-versatile` → `llama3-8b-8192` → `mixtral-8x7b-32768`)
+- **Symbolic Math Security**: `backend/src/math/safe_parser.py` (strict Python AST allowlist → SymPy; zero `eval()` / unsanitized `sympify()`)
+- **Vector DB / RAG**: Qdrant hybrid dense+sparse singleton (`:memory:` by default; set `QDRANT_URL` + `QDRANT_API_KEY` for persistence) with strict per-user PDF isolation (`metadata.uploaded_by`)
+- **Auth & Persistence**: Firebase Auth (Google Sign-In; strict `ENVIRONMENT`-gated dev bypass only in `development`/`testing`) + Firestore (default-deny, per-user UID rules) with process-level in-memory fallback
+- **Deployment**: Docker (`backend/Dockerfile` default port `7860` for Hugging Face Spaces, `8080` for Cloud Run / Compose), `frontend/Dockerfile` (nginx port `5173`), Vercel, Render, GitHub Actions
 
 ---
 
-## 1. System Architecture Diagram
+## Request Flows
 
 ```mermaid
-graph TD
-    %% Frontend Layer
-    Client[React Frontend SPA]
-    
-    %% API Gateway Layer
-    subgraph API Layer
-        FastAPI[FastAPI Gateway]
-        Auth[Firebase Auth Middleware]
-    end
-    
-    %% Storage Layer
-    subgraph Storage
-        Firestore[(Firestore)]
-        Qdrant[(Qdrant Vector DB)]
-    end
-    
-    %% LangGraph Orchestration Layer
-    subgraph Orchestration
-        LangGraph[LangGraph State Machine]
-        PlannerNode[Planner Node]
-        RAGNode[RAG Node]
-        MemoryNode[Memory Node]
-        SolverNode[Solver Node]
-        VerifierNode[Verifier Node]
-        FormatNode[Format Node]
-    end
-    
-    %% Agents Layer
-    subgraph ADK Agents
-        PlannerAgent[Planner Agent]
-        MemoryAgent[Memory Agent]
-        SolverAgent[Solver Agent]
-        VerifierAgent[Verifier Agent]
-        FormatterAgent[Formatter Agent]
-    end
-    
-    %% MCP Servers
-    subgraph MCP Tooling
-        SymPy[SymPy MCP]
-        Calc[Calculator MCP]
-        Graph[Graph Plotter MCP]
-        PythonExec[Python Sandbox MCP]
-        Gemini[Gemini Vision MCP]
-    end
+flowchart TD
+    Client["React 19 SPA<br/>(frontend/src/lib/api.ts)"]
+    Auth["verify_firebase_token<br/>(503 fail-closed if uninit)"]
+    Stream["POST /api/v1/chat/stream<br/>(SSE, non-blocking)"]
+    Sync["POST /api/v1/chat<br/>(LangGraph sync API)"]
+    Sym["POST /api/v1/symbolic<br/>(safe_parser + SymPy)"]
+    Docs["POST /api/v1/documents/upload<br/>(10 MB + %PDF- magic bytes)"]
+    Vision["POST /api/v1/vision/extract<br/>(10 MB + image magic bytes)"]
+    Quiz["GET /api/v1/quiz/structure<br/>(direct markdown parse)"]
+    Progress["/api/v1/progress/* & /api/v1/feedback"]
 
-    %% Connections
-    Client -- "SSE /api/v1/chat/stream" --> FastAPI
-    FastAPI -- "Verify Token" --> Auth
-    FastAPI --> LangGraph
-    
-    %% Graph Flow
-    LangGraph --> PlannerNode
-    PlannerNode --> RAGNode
-    PlannerNode --> MemoryNode
-    RAGNode --> SolverNode
-    MemoryNode --> SolverNode
-    SolverNode --> VerifierNode
-    VerifierNode -- "Fail (Retry)" --> SolverNode
-    VerifierNode -- "Pass" --> FormatNode
-    
-    %% Node to Agent mapping
-    PlannerNode -.-> PlannerAgent
-    RAGNode -.-> SolverAgent
-    MemoryNode -.-> MemoryAgent
-    SolverNode -.-> SolverAgent
-    VerifierNode -.-> VerifierAgent
-    FormatNode -.-> FormatterAgent
-    
-    %% Data retrieval
-    MemoryAgent -.-> Firestore
-    SolverAgent -.-> Qdrant
-    
-    %% Solver using Tools
-    SolverAgent -- "AgentExecutor" --> SymPy
-    SolverAgent -- "AgentExecutor" --> Calc
-    SolverAgent -- "AgentExecutor" --> Graph
-    SolverAgent -- "AgentExecutor" --> PythonExec
+    Gemini["GeminiService.stream()<br/>(raises on failure)"]
+    Groq["GroqLLMWrapper<br/>(ai -> assistant role)"]
+    Graph["LangGraph math_graph<br/>(max 2 retries)"]
+    Agents["Planner / Memory / Solver /<br/>Verifier / Formatter"]
+    MCP["mcp_registry.py<br/>(12 tools; SymPy fallback)"]
+    Qdrant[("Qdrant Singleton<br/>(UID-isolated hybrid RAG)")]
+    Firestore[("Firestore<br/>(strict UID rules)")]
+
+    Client --> Auth
+    Auth --> Stream --> Gemini
+    Gemini -- "on error" --> Groq
+    Stream --> Qdrant
+    Auth --> Sync --> Graph --> Agents
+    Agents --> MCP
+    Agents --> Qdrant
+    Agents --> Firestore
+    Client --> Sym
+    Auth --> Docs --> Qdrant
+    Auth --> Vision --> Gemini
+    Client --> Quiz
+    Auth --> Progress --> Firestore
 ```
 
-## 2. Component Descriptions
+## Two Chat Paths
 
-### The Orchestrator (LangGraph)
-The core of the system is a StateGraph (`MathAgentState`) that coordinates a sequence of steps. LangGraph ensures that nodes like RAG retrieval and Memory fetching happen in parallel, while the `SolverNode` waits for their output before generating a solution.
+1. **Streaming Chat (`POST /api/v1/chat/stream`)** — used by the React Chat and NCERT Quiz panels. Runs context retrieval and SymPy hint generation in a worker thread (`asyncio.to_thread`), streams via Gemini's async SDK, falls back to Groq if all Gemini models fail, emits explicit SSE `{"type": "error"}` if both providers fail, and persists turns in Firestore (or shared process-level memory fallback keyed by `(uid, session_id)`).
+2. **LangGraph Multi-Agent Chat (`POST /api/v1/chat`)** — runs `classify` → parallel `retrieve_rag` + `retrieve_memory` → `solve` (with `weak_topics` and optional MCP/SymPy tool calling via `bind_tools()`) → `verify` (with SymPy reference hint; up to 2 retries) → `format` inside `asyncio.to_thread()`.
 
-### ADK Multi-Agent System
-Instead of one monolithic prompt, the system breaks reasoning into 5 specialized agents:
-- **Planner**: Classifies the query (e.g. algebraic vs calculus vs theory).
-- **Memory**: Identifies student's weak topics to adjust teaching style.
-- **Solver**: The core reasoning engine.
-- **Verifier**: Evaluates the Solver's output. If it detects a hallucination, it forces the Solver to retry (up to 3 times).
-- **Formatter**: Adds LaTeX styling and pedagogical encouragement.
+## MCP Tool Servers (`mcp-servers/`)
 
-### MCP (Model Context Protocol) Integration
-The `SolverAgent` uses LangChain's `AgentExecutor` to interface with 6 independently sandboxed tools via the MCP protocol. 
-This allows the agent to execute inline Python securely, plot mathematical SVG graphs, parse PDFs, and solve complex algebra accurately using SymPy instead of hallucinating raw LLM math.
+`backend/src/agents/mcp_registry.py` honors `USE_MCP` and loads tools from all 6 servers in-process (when `fastmcp` is installed and `mcp-servers/` is present), falling back to 4 safe local SymPy tools otherwise:
+1. `sympy-mcp` — hardened via `safe_parser.py`
+2. `calculator-mcp` — `add`, `subtract`, `multiply`, `divide`
+3. `graph-plotter-mcp` — hardened via `safe_parser.py` + thread-safe OO Matplotlib
+4. `pdf-reader-mcp` — migrated to `pypdf`, 10 MB / 100-page / `%PDF-` checks
+5. `image-solver-mcp` — 10 MB / MIME validation
+6. `python-executor-mcp` — hardened Docker flags (`--read-only`, `--cap-drop ALL`, `--user 65534:65534`, `--pids-limit 64`); unavailable inside serverless hosts lacking a Docker daemon.

@@ -145,12 +145,13 @@ def build_pipeline(force_rebuild=False):
         return _PIPELINE_CACHE["store"]
         
     if getattr(settings, "vector_db", "qdrant") == "qdrant":
-        from backend.src.services.qdrant_service import QdrantService
-        store = QdrantService()
+        from backend.src.services.qdrant_service import get_qdrant_service
+        store = get_qdrant_service()
         if store.get_document_count() == 0 or force_rebuild:
             from backend.src.math.knowledge_indexer import KnowledgeIndexer
             indexer = KnowledgeIndexer()
             indexer.index_all()
+            store._ensure_vectorstore()
         _PIPELINE_CACHE["store"] = store
         return store
     else:

@@ -1,97 +1,122 @@
 """
-Solver Agent (Google ADK)
-
-Uses RAG context and LLM to solve the math problem.
+Solver Agent — Uses RAG context, tool calling (MCP/SymPy), and Gemini/Groq LLMs.
 """
 
 import logging
-from typing import Dict, Any, List
+from typing import List, Optional
 
-from backend.src.services.llm_service import _get_llm
-from backend.src.services.vector_service import build_pipeline
+from backend.src.agents.mcp_registry import get_mcp_tools
 from backend.src.config import settings
-
-try:
-    from google_adk.agent import Agent
-except ImportError:
-    class Agent:
-        def __init__(self, name, description, instructions, llm=None):
-            self.name = name
-            self.description = description
-            self.instructions = instructions
-            self.llm = llm
+from backend.src.services.llm_service import _get_llm, get_agent_llm
+from backend.src.services.vector_service import build_pipeline
 
 logger = logging.getLogger("math_assistant.agents.solver")
 
-class SolverAgent(Agent):
-    """Core mathematical engine."""
-    
-    def __init__(self):
-        super().__init__(
-            name="SolverAgent",
-            description="Solves mathematical problems step-by-step using RAG context.",
-            instructions="Solve the math problem accurately."
-        )
-        self.llm = _get_llm()
-        self.vector_store = build_pipeline()
-        
-        from backend.src.agents.mcp_registry import get_mcp_tools
-        self.tools = get_mcp_tools()
-        
+
+class SolverAgent:
+    """Core mathematical solving engine with optional MCP tool calling."""
+
+    def __init__(self, custom_gemini_key: Optional[str] = None):
+        self.name = "SolverAgent"
+        self.description = "Solves mathematical problems step-by-step using RAG context and tools."
+        self.instructions = "Solve the math problem accurately."
         try:
-            from langchain.agents import create_tool_calling_agent, AgentExecutor
+            self.llm = get_agent_llm(custom_gemini_key=custom_gemini_key)
+        except Exception:
+            self.llm = _get_llm()
+
+        self.vector_store = build_pipeline()
+        self.tools = get_mcp_tools()
+        self.executor = None
+
+        try:
+            from langchain.agents import AgentExecutor, create_tool_calling_agent
             from langchain_core.prompts import ChatPromptTemplate
-            
+
             prompt = ChatPromptTemplate.from_messages([
-                ("system", "You are an advanced mathematical solver. Provide a clear, step-by-step solution. You MUST use the provided tools for differentiation, integration, arithmetic, python code execution, etc. whenever a complex calculation is needed. Do not guess complex answers."),
-                ("human", "Question: {query}\n\nRelevant Knowledge Base Context:\n{context}\n\nPrevious Chat Context:\n{history}\n\nSolution:")
+                (
+                    "system",
+                    "You are an advanced mathematical solver. Provide a clear, step-by-step solution. "
+                    "You MUST use the provided tools for differentiation, integration, equation solving, "
+                    "simplification, and arithmetic whenever a calculation is needed. Do not guess answers.",
+                ),
+                (
+                    "human",
+                    "Question: {query}\n\n"
+                    "Relevant Knowledge Base Context:\n{context}\n\n"
+                    "Previous Chat Context:\n{history}\n\n"
+                    "Student Weak Topics (explain carefully if relevant): {weak_topics}\n\n"
+                    "Solution:",
+                ),
+                ("placeholder", "{agent_scratchpad}"),
             ])
-            
-            # If the LLM doesn't support bind_tools, this will fail or we can catch it
-            if getattr(settings, "USE_MCP", True) and hasattr(self.llm, "bind_tools") and self.tools:
+
+            if settings.use_mcp and hasattr(self.llm, "bind_tools") and self.tools:
                 agent = create_tool_calling_agent(self.llm, self.tools, prompt)
-                self.executor = AgentExecutor(agent=agent, tools=self.tools, verbose=True, handle_parsing_errors=True)
-            else:
-                self.executor = None
-        except ImportError:
+                self.executor = AgentExecutor(
+                    agent=agent,
+                    tools=self.tools,
+                    verbose=False,
+                    handle_parsing_errors=True,
+                    max_iterations=5,
+                )
+        except Exception as e:
+            logger.warning(f"Tool-calling AgentExecutor disabled ({e}); falling back to direct LLM solve.")
             self.executor = None
 
-    def solve(self, query: str, context: str, history: str) -> str:
-        """Generate a solution based on query, RAG context, and history."""
-        if getattr(self, 'executor', None):
+    def solve(
+        self,
+        query: str,
+        context: str,
+        history: str,
+        weak_topics: Optional[List[str]] = None,
+    ) -> str:
+        """Generate a solution based on query, RAG context, history, and weak topics."""
+        weak_str = ", ".join(weak_topics) if weak_topics else "None"
+
+        if self.executor is not None:
             try:
                 response = self.executor.invoke({
                     "query": query,
                     "context": context,
-                    "history": history
+                    "history": history,
+                    "weak_topics": weak_str,
                 })
-                return response.get("output", "")
+                output = response.get("output", "")
+                if output:
+                    return output
             except Exception as e:
-                logger.error(f"Solver AgentExecutor failed: {e}")
-                return "I encountered an error while trying to solve this problem with tools."
-        
+                logger.error(f"Solver AgentExecutor failed ({e}); falling back to direct LLM.")
+
         prompt = (
-            f"You are a mathematical solver. Provide a clear, step-by-step solution.\n\n"
+            "You are a mathematical solver. Provide a clear, step-by-step solution.\n\n"
             f"Question: {query}\n\n"
             f"Relevant Knowledge Base Context:\n{context}\n\n"
             f"Previous Chat Context:\n{history}\n\n"
-            f"Solution:"
+            f"Student Weak Topics (explain clearly if relevant): {weak_str}\n\n"
+            "Solution:"
         )
-        
+
         try:
             if hasattr(self.llm, "invoke"):
                 response = self.llm.invoke(prompt)
                 return response.content
-            else:
-                return self.llm(prompt)
+            return self.llm(prompt)
         except Exception as e:
             logger.error(f"Solver failed: {e}")
             return "I encountered an error while trying to solve this problem."
 
-    def retrieve_context(self, query: str) -> str:
-        """Retrieve RAG context for the query."""
+    def retrieve_context(self, query: str, uid: Optional[str] = None) -> str:
+        """Retrieve RAG context for the query, scoped to `uid`."""
         try:
-            retriever = self.vector_store.as_retriever(k=3)
+            if not self.vector_store:
+                return "No relevant context found."
+            try:
+                retriever = self.vector_store.as_retriever(k=3, uid=uid)
+            except TypeError:
+                retriever = self.vector_store.as_retriever(k=3)
+            if not retriever:
+                return "No relevant context found."
             docs = retriever.invoke(query)
             if not docs:
                 return "No relevant context found."

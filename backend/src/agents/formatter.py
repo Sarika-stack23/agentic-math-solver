@@ -1,41 +1,33 @@
 """
-Formatter Agent (Google ADK)
-
-Formats the final verified solution according to the SYSTEM_TEMPLATE constraints
-(e.g., emojis, teacher reactions, LaTeX math mode).
+Formatter Agent — Formats final verified solutions using SYSTEM_TEMPLATE constraints.
 """
 
 import logging
-from backend.src.services.llm_service import _get_llm
-from backend.src.config import SYSTEM_TEMPLATE
+from typing import Optional
 
-try:
-    from google_adk.agent import Agent
-except ImportError:
-    class Agent:
-        def __init__(self, name, description, instructions, llm=None):
-            self.name = name
-            self.description = description
-            self.instructions = instructions
-            self.llm = llm
+from backend.src.config import SYSTEM_TEMPLATE
+from backend.src.services.llm_service import _get_llm, get_agent_llm
 
 logger = logging.getLogger("math_assistant.agents.formatter")
 
-class FormatterAgent(Agent):
+
+class FormatterAgent:
     """Formats the solution."""
-    
-    def __init__(self):
-        super().__init__(
-            name="FormatterAgent",
-            description="Formats the mathematical solution based on strict system templates.",
-            instructions=(
-                f"{SYSTEM_TEMPLATE}\n\n"
-                "Your task is to take the provided raw mathematical solution and rewrite it "
-                "to strictly adhere to the above formatting rules, including LaTeX math mode, "
-                "teacher reactions, and class-level appropriate depth."
-            )
+
+    def __init__(self, custom_gemini_key: Optional[str] = None):
+        self.name = "FormatterAgent"
+        self.description = "Formats the mathematical solution based on strict system templates."
+        clean_template = SYSTEM_TEMPLATE.replace("Context from knowledge base:\n{context}", "").strip()
+        self.instructions = (
+            f"{clean_template}\n\n"
+            "Your task is to take the provided raw mathematical solution and rewrite it "
+            "to strictly adhere to the above formatting rules, including LaTeX math mode, "
+            "teacher reactions, and class-level appropriate depth."
         )
-        self.llm = _get_llm()
+        try:
+            self.llm = get_agent_llm(custom_gemini_key=custom_gemini_key)
+        except Exception:
+            self.llm = _get_llm()
 
     def format(self, query: str, raw_solution: str, class_level: int) -> str:
         """Format the solution."""
@@ -46,13 +38,10 @@ class FormatterAgent(Agent):
                 f"Original Query: {query}\n\n"
                 f"Raw Solution to Format:\n{raw_solution}"
             )
-            
             if hasattr(self.llm, "invoke"):
                 response = self.llm.invoke(prompt)
                 return response.content
-            else:
-                return self.llm(prompt)
-                
+            return self.llm(prompt)
         except Exception as e:
             logger.error(f"Formatter failed: {e}")
             return raw_solution
