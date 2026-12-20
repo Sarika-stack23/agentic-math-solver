@@ -1,3 +1,4 @@
-# Canonical backend dependencies live in backend/requirements.txt.
-# This file delegates to it so repo-root installs stay in sync.
--r backend/requirements.txt
+# Vercel Python serverless runtime reads root requirements.txt automatically.
+# Point to the lightweight free-tier set (~200 MB) to stay under serverless limits.
+# Docker builds explicitly use backend/requirements.txt (full stack + local ML).
+-r backend/requirements-lite.txt
