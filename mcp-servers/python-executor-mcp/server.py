@@ -61,9 +61,11 @@ sys.addaudithook(audit_hook)
 """
 
     with tempfile.TemporaryDirectory() as temp_dir:
+        os.chmod(temp_dir, 0o755)
         script_path = os.path.join(temp_dir, "script.py")
         with open(script_path, "w", encoding="utf-8") as f:
             f.write(wrapper_code)
+        os.chmod(script_path, 0o644)
 
         try:
             result = subprocess.run(
