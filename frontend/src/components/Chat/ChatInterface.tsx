@@ -339,8 +339,9 @@ export const ChatInterface: React.FC = () => {
     } catch (error: unknown) {
       const msg = error instanceof Error ? error.message : 'An error occurred while connecting to the server.';
       console.error('Chat error:', error);
+      const displayMsg = msg.startsWith('⚠️') ? msg : `⚠️ ${msg}`;
       setMessages((prev) =>
-        prev.map((m) => (m.id === assistantMsgId ? { ...m, content: `⚠️ ${msg}` } : m))
+        prev.map((m) => (m.id === assistantMsgId ? { ...m, content: displayMsg } : m))
       );
     } finally {
       setIsLoading(false);

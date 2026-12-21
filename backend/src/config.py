@@ -28,19 +28,19 @@ class Settings(BaseSettings):
 
     # ── LLM Configuration ──────────────────────────────────────────────
     groq_api_key: str = ""
-    llm_model: str = "llama-3.3-70b-versatile"
+    llm_model: str = "openai/gpt-oss-120b"
     groq_model_fallbacks: List[str] = [
-        "llama-3.3-70b-versatile",
-        "llama3-8b-8192",
-        "mixtral-8x7b-32768",
+        "openai/gpt-oss-120b",
+        "qwen/qwen3.8-27b",
+        "openai/gpt-oss-20b",
     ]
 
     # ── Gemini Configuration ───────────────────────────────────────────
     gemini_api_key: str = ""
     use_gemini: bool = True  # Feature flag: True = Gemini primary, False = Groq
-    gemini_primary_model: str = "gemini-2.0-flash"
-    gemini_fallback_model: str = "gemini-flash-latest"
-    gemini_vision_model: str = "gemini-2.0-flash"
+    gemini_primary_model: str = "gemini-3.5-flash-lite"
+    gemini_fallback_model: str = "gemini-3.1-flash-lite"
+    gemini_vision_model: str = "gemini-3.5-flash-lite"
     gemini_temperature: float = 0.1
     gemini_max_tokens: int = 2048
 

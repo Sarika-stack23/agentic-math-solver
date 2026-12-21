@@ -165,32 +165,47 @@ async def chat_stream(
                 yield "data: [DONE]\n\n"
             except Exception as e:
                 logger.warning(f"Gemini streaming failed ({e}). Falling back to Groq...")
-                try:
-                    engine.llm = engine._init_llm()
+                from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+                from backend.src.services.llm_service import _get_llm
 
-                    from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+                system_text = SYSTEM_TEMPLATE.replace("{context}", context or "")
+                langchain_msgs = [SystemMessage(content=system_text)]
+                for msg in chat_history:
+                    if getattr(msg, "type", "") in ("human", "user"):
+                        langchain_msgs.append(HumanMessage(content=msg.content))
+                    else:
+                        langchain_msgs.append(AIMessage(content=msg.content))
+                langchain_msgs.append(HumanMessage(content=payload.query))
 
-                    system_text = SYSTEM_TEMPLATE.replace("{context}", context or "")
-                    langchain_msgs = [SystemMessage(content=system_text)]
-                    for msg in chat_history:
-                        if getattr(msg, "type", "") in ("human", "user"):
-                            langchain_msgs.append(HumanMessage(content=msg.content))
-                        else:
-                            langchain_msgs.append(AIMessage(content=msg.content))
-                    langchain_msgs.append(HumanMessage(content=payload.query))
+                last_groq_err = None
+                streamed_groq = False
+                for groq_model in settings.groq_model_fallbacks:
+                    yielded_groq = False
+                    try:
+                        # Respect test patches on engine._init_llm() first, otherwise iterate fallback models
+                        groq_llm = engine._init_llm() if groq_model == settings.groq_model_fallbacks[0] else _get_llm(groq_model)
+                        async for chunk in groq_llm.astream(langchain_msgs):
+                            if chunk.content:
+                                yielded_groq = True
+                                full_response += chunk.content
+                                yield f"data: {json.dumps({'content': chunk.content, 'type': 'token'})}\n\n"
+                        if yielded_groq:
+                            streamed_groq = True
+                            break
+                    except Exception as e2:
+                        last_groq_err = e2
+                        logger.warning(f"Groq fallback model {groq_model} failed: {e2}")
+                        if yielded_groq:
+                            break
 
-                    async for chunk in engine.llm.astream(langchain_msgs):
-                        if chunk.content:
-                            full_response += chunk.content
-                            yield f"data: {json.dumps({'content': chunk.content, 'type': 'token'})}\n\n"
-
+                if streamed_groq:
                     engine.memory.add_message("assistant", full_response)
                     yield "data: [DONE]\n\n"
-                except Exception as e2:
-                    logger.error(f"Groq streaming fallback also failed: {e2}")
+                else:
+                    logger.error(f"All Groq streaming fallback models failed: {last_groq_err}")
                     err_payload = {
                         "type": "error",
-                        "content": "⚠️ All AI providers failed. Please check your API keys or quota and try again.",
+                        "content": "All AI providers failed. Please check your API keys or quota and try again.",
                     }
                     yield f"data: {json.dumps(err_payload)}\n\n"
                     yield "data: [DONE]\n\n"

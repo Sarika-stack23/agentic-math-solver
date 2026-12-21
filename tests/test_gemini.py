@@ -45,7 +45,7 @@ class TestGeminiService(unittest.TestCase):
         
         # We need the first model to raise an Exception, and the second to succeed
         def side_effect(*args, **kwargs):
-            if kwargs.get('model') == "gemini-2.0-flash":
+            if kwargs.get('model') == settings.gemini_primary_model:
                 raise Exception("429 Resource Exhausted")
             mock_resp = MagicMock()
             mock_resp.text = "Fallback response"
@@ -57,7 +57,7 @@ class TestGeminiService(unittest.TestCase):
         response = service.query("test question")
 
         self.assertIn("Fallback response", response)
-        self.assertIn("gemini-flash-latest", response)
+        self.assertIn(settings.gemini_fallback_model, response)
 
 
 class TestGeminiVisionService(unittest.TestCase):

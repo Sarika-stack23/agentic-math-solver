@@ -173,7 +173,8 @@ export const NCERTQuizPanel: React.FC = () => {
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'Failed to fetch response from AI.';
       console.error(e);
-      setState((prev) => ({ ...prev, feedback: `⚠️ ${msg}`, showStuckMenu: false }));
+      const displayMsg = msg.startsWith('⚠️') ? msg : `⚠️ ${msg}`;
+      setState((prev) => ({ ...prev, feedback: displayMsg, showStuckMenu: false }));
     } finally {
       setIsLoading(false);
     }
