@@ -1,4 +1,40 @@
-# Vercel Python serverless runtime reads root requirements.txt automatically.
-# Point to the lightweight free-tier set (~200 MB) to stay under serverless limits.
+# Lightweight Production Requirements (~200 MB RAM — fits Vercel Python & 512 MB free tiers)
+# Kept inline (no `-r` include) because Vercel's requirements parser rejects `-r` directives.
 # Docker builds explicitly use backend/requirements.txt (full stack + local ML).
--r backend/requirements-lite.txt
+
+# API Framework
+fastapi>=0.111.0
+uvicorn>=0.29.0
+pydantic>=2.0.0
+pydantic-settings>=2.0.0
+python-multipart>=0.0.9
+
+# Core LangChain & LangGraph
+langchain>=0.2.0,<0.3.0
+langchain-core>=0.2.0,<0.3.0
+langchain-community>=0.2.0,<0.3.0
+langchain-text-splitters>=0.2.0,<0.3.0
+langchain-google-genai>=1.0.6
+langchain-groq>=0.1.0
+langgraph>=0.0.26
+
+# LLM SDKs
+google-genai>=1.0.0
+groq>=0.11.0
+
+# Vector DB (dense mode when fastembed is not installed)
+qdrant-client>=1.7.0
+langchain-qdrant>=0.1.0
+
+# Auth & Database
+firebase-admin>=6.5.0
+
+# Math & PDF
+sympy>=1.12
+numpy>=1.24.0,<2.0.0
+pypdf>=3.0.0
+
+# Utilities
+python-dotenv>=1.0.0
+requests>=2.31.0
+slowapi>=0.1.9

@@ -6,11 +6,5 @@
       "includeFiles": "backend/knowledge-base/**",
       "excludeFiles": "{frontend/**,tests/**,screenshots/**,docs/**,mcp-servers/**,backend/venv/**}"
     }
-  },
-  "rewrites": [
-    {
-      "source": "/(.*)",
-      "destination": "/api/index.py"
-    }
-  ]
+  }
 }
