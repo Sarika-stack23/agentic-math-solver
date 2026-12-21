@@ -68,10 +68,11 @@ app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
 # ── CORS Middleware ────────────────────────────────────────────────────
 _DEFAULT_CORS_ORIGINS = [
-    "http://localhost:3000",                # React dev server
-    "http://localhost:5173",                # Vite / Docker frontend
-    "http://localhost:8501",                # Streamlit (legacy)
-    "https://advanced-math-ai.vercel.app",  # Vercel production
+    "http://localhost:3000",                          # React dev server
+    "http://localhost:5173",                          # Vite / Docker frontend
+    "http://localhost:8501",                          # Streamlit (legacy)
+    "https://advanced-math-ai.vercel.app",            # Legacy Vercel production URL
+    "https://agentic-math-solver-frontend.vercel.app", # Vercel frontend production URL
 ]
 _EXTRA_CORS_ORIGINS = [
     origin.strip().rstrip("/")
