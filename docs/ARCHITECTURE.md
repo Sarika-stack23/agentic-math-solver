@@ -7,12 +7,12 @@ This document reflects the **actual, verified runtime architecture** of `backend
 ### Core Stack
 - **Frontend**: React 19 + Vite + TypeScript SPA (KaTeX, Recharts, Lucide, React Markdown)
 - **Backend**: FastAPI + Python 3.11 (`backend/src/main.py`)
-- **Primary LLM**: Google Gemini (`gemini-2.0-flash`, fallback `gemini-flash-latest` → `gemini-flash-lite-latest`), configured via `GEMINI_API_KEY` or BYOK `X-Gemini-API-Key` header
-- **Fallback LLM**: Groq (`llama-3.3-70b-versatile` → `llama3-8b-8192` → `mixtral-8x7b-32768`)
+- **Primary LLM**: Google Gemini (`gemini-3.5-flash-lite`, fallback `gemini-3.1-flash-lite` → `gemini-flash-lite-latest`), configured via `GEMINI_API_KEY` or BYOK `X-Gemini-API-Key` header
+- **Fallback LLM**: Groq (`openai/gpt-oss-120b` → `qwen/qwen3.8-27b` → `openai/gpt-oss-20b`)
 - **Symbolic Math Security**: `backend/src/math/safe_parser.py` (strict Python AST allowlist → SymPy; zero `eval()` / unsanitized `sympify()`)
 - **Vector DB / RAG**: Qdrant hybrid dense+sparse singleton (`:memory:` by default; set `QDRANT_URL` + `QDRANT_API_KEY` for persistence) with strict per-user PDF isolation (`metadata.uploaded_by`)
 - **Auth & Persistence**: Firebase Auth (Google Sign-In; strict `ENVIRONMENT`-gated dev bypass only in `development`/`testing`) + Firestore (default-deny, per-user UID rules) with process-level in-memory fallback
-- **Deployment**: Docker (`backend/Dockerfile` default port `7860` for Hugging Face Spaces, `8080` for Cloud Run / Compose), `frontend/Dockerfile` (nginx port `5173`), Vercel, Render, GitHub Actions
+- **Deployment**: Vercel (`agentic-math-solver-frontend.vercel.app` + `agentic-math-solver-api.vercel.app`), Docker (`backend/Dockerfile`, `frontend/Dockerfile`), Render, GitHub Actions
 
 ---
 
@@ -30,8 +30,8 @@ flowchart TD
     Quiz["GET /api/v1/quiz/structure<br/>(direct markdown parse)"]
     Progress["/api/v1/progress/* & /api/v1/feedback"]
 
-    Gemini["GeminiService.stream()<br/>(raises on failure)"]
-    Groq["GroqLLMWrapper<br/>(ai -> assistant role)"]
+    Gemini["Google Gemini<br/>(gemini-3.5-flash-lite)"]
+    Groq["Groq Fallback<br/>(openai/gpt-oss-120b / qwen3.8)"]
     Graph["LangGraph math_graph<br/>(max 2 retries)"]
     Agents["Planner / Memory / Solver /<br/>Verifier / Formatter"]
     MCP["mcp_registry.py<br/>(12 tools; SymPy fallback)"]
